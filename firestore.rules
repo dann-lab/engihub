@@ -1,17 +1,13 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Global default deny
+    // Global default deny — nothing is open unless explicitly matched below
     match /{document=**} {
       allow read, write: if false;
     }
 
     function isSignedIn() {
       return request.auth != null;
-    }
-
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
     }
 
     function isOwner(uid) {
@@ -35,8 +31,10 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isVerified() && (
-        (request.auth.token.email != null && request.auth.token.email == 'danielolorunlana59@gmail.com') ||
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true &&
+          request.auth.token.email != null &&
+          request.auth.token.email == 'danielolorunlana59@gmail.com') ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
       );
@@ -97,8 +95,8 @@ service cloud.firestore {
         data.followingCount is number && data.followingCount >= 0 &&
         (!('bio' in data) || (data.bio is string && data.bio.size() <= 240)) &&
         (!('website' in data) || (data.website is string && data.website.size() <= 200)) &&
-        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 600)) &&
-        (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 600)) &&
+        (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 1000)) &&
+        (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 1000)) &&
         (!('universityShort' in data) || (data.universityShort is string && data.universityShort.size() <= 30));
     }
 
@@ -175,16 +173,15 @@ service cloud.firestore {
         data.status == 'new';
     }
 
-    // Private User PII & Study / SIWES Settings
+    // Private User PII & Study / SIWES Settings (Owner-only; never depends on a doc existing at signup)
     match /users/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(uid) && isVerified() && isOwner(uid) &&
+      allow create: if isValidId(uid) && isOwner(uid) &&
         isValidUserPrivate(incoming(), uid) &&
         (incoming().role == 'student' || isAdmin()) &&
-        (!('verificationStatus' in incoming()) || incoming().verificationStatus == 'none');
-      allow update: if isValidId(uid) && isVerified() && isValidUserPrivate(incoming(), uid) && (
-        isAdmin() ||
+        (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending']);
+      allow update: if isValidId(uid) && isValidUserPrivate(incoming(), uid) && (
         (isOwner(uid) &&
           incoming().uid == existing().uid &&
           incoming().role == existing().role &&
@@ -196,16 +193,16 @@ service cloud.firestore {
             'onboarded', 'verificationStatus', 'referredBy', 'updatedAt'
           ]) &&
           (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending'] || incoming().verificationStatus == existing().verificationStatus)
-        )
+        ) || isAdmin()
       );
       allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
     }
 
-    // Public Engineering Student Profiles (Zero PII)
+    // Public Engineering Student Profiles (Zero PII; readable by signed-in users, writable by owner)
     match /profiles/{uid} {
-      allow get: if isValidId(uid);
-      allow list: if resource.data.isNigerianStudent == true;
-      allow create: if isValidId(uid) && isVerified() && isOwner(uid) &&
+      allow get: if isValidId(uid) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.isNigerianStudent == true;
+      allow create: if isValidId(uid) && isOwner(uid) &&
         isValidProfile(incoming(), uid) &&
         incoming().verifiedStudent == false &&
         incoming().starsReceived == 0 &&
@@ -213,8 +210,7 @@ service cloud.firestore {
         incoming().followersCount == 0 &&
         incoming().followingCount == 0 &&
         (!('role' in incoming()) || incoming().role == 'student' || isAdmin());
-      allow update: if isValidId(uid) && isVerified() && isValidProfile(incoming(), uid) && (
-        isAdmin() ||
+      allow update: if isValidId(uid) && isSignedIn() && isValidProfile(incoming(), uid) && (
         (isOwner(uid) &&
           incoming().uid == existing().uid &&
           incoming().verifiedStudent == existing().verifiedStudent &&
@@ -238,37 +234,38 @@ service cloud.firestore {
           incoming().followersCount <= existing().followersCount + 1 &&
           incoming().referralsCount >= existing().referralsCount &&
           incoming().referralsCount <= existing().referralsCount + 1
-        )
+        ) ||
+        isAdmin()
       );
       allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
     }
 
-    // Unique Username Registry
+    // Unique Username Registry (Public single-doc get, no list, owner-only atomic create if not taken)
     match /usernames/{username} {
       allow get: if isValidUsername(username);
       allow list: if false;
-      allow create: if isValidUsername(username) && isVerified() &&
+      allow create: if isValidUsername(username) && isSignedIn() &&
+        !exists(/databases/$(database)/documents/usernames/$(username)) &&
         incoming().keys().hasAll(['uid', 'username', 'createdAt']) &&
         incoming().keys().hasOnly(['uid', 'username', 'createdAt']) &&
         incoming().uid == request.auth.uid &&
         incoming().username == username;
       allow update: if false;
-      allow delete: if isValidUsername(username) && isVerified() && (existing().uid == request.auth.uid || isAdmin());
+      allow delete: if isValidUsername(username) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
     }
 
     // Community Posts
     match /posts/{postId} {
-      allow get: if isValidId(postId) && (existing().visibility == 'public' || isAdmin() || (isSignedIn() && existing().authorId == request.auth.uid));
-      allow list: if resource.data.visibility == 'public' || isAdmin();
-      allow create: if isValidId(postId) && isVerified() &&
+      allow get: if isValidId(postId) && isSignedIn() && (existing().visibility == 'public' || existing().authorId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.visibility == 'public' || isAdmin());
+      allow create: if isValidId(postId) && isSignedIn() &&
         isValidPost(incoming()) &&
         incoming().authorId == request.auth.uid &&
         incoming().starsCount == 0 &&
         incoming().repliesCount == 0 &&
         incoming().repostsCount == 0 &&
         incoming().visibility == 'public';
-      allow update: if isValidId(postId) && isVerified() && isValidPost(incoming()) && (
-        isAdmin() ||
+      allow update: if isValidId(postId) && isSignedIn() && isValidPost(incoming()) && (
         (existing().authorId == request.auth.uid &&
           incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
@@ -281,18 +278,19 @@ service cloud.firestore {
           incoming().repliesCount >= existing().repliesCount - 1 &&
           incoming().repliesCount <= existing().repliesCount + 1 &&
           incoming().repostsCount >= existing().repostsCount &&
-          incoming().repostsCount <= existing().repostsCount + 1)
+          incoming().repostsCount <= existing().repostsCount + 1) ||
+        isAdmin()
       );
-      allow delete: if isValidId(postId) && isVerified() && (existing().authorId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(postId) && isSignedIn() && (existing().authorId == request.auth.uid || isAdmin());
 
       match /replies/{replyId} {
-        allow get: if isValidId(postId) && isValidId(replyId);
-        allow list: if isValidId(postId) && resource.data.postId == postId;
-        allow create: if isValidId(postId) && isValidId(replyId) && isVerified() &&
+        allow get: if isValidId(postId) && isValidId(replyId) && isSignedIn();
+        allow list: if isValidId(postId) && isSignedIn() && resource.data.postId == postId;
+        allow create: if isValidId(postId) && isValidId(replyId) && isSignedIn() &&
           isValidReply(incoming(), postId) &&
           exists(/databases/$(database)/documents/posts/$(postId));
         allow update: if false;
-        allow delete: if isValidId(postId) && isValidId(replyId) && isVerified() && (existing().authorId == request.auth.uid || isAdmin());
+        allow delete: if isValidId(postId) && isValidId(replyId) && isSignedIn() && (existing().authorId == request.auth.uid || isAdmin());
       }
     }
 
@@ -300,54 +298,54 @@ service cloud.firestore {
     match /stars/{starId} {
       allow get: if isValidId(starId) && isSignedIn();
       allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if isValidId(starId) && isVerified() &&
+      allow create: if isValidId(starId) && isSignedIn() &&
         incoming().keys().hasAll(['postId', 'userId', 'createdAt']) &&
         incoming().keys().hasOnly(['postId', 'userId', 'postAuthorId', 'createdAt']) &&
         incoming().userId == request.auth.uid &&
         starId == incoming().postId + '_' + request.auth.uid;
       allow update: if false;
-      allow delete: if isValidId(starId) && isVerified() && existing().userId == request.auth.uid;
+      allow delete: if isValidId(starId) && isSignedIn() && existing().userId == request.auth.uid;
     }
 
     // Follows
     match /follows/{followId} {
       allow get: if isValidId(followId) && isSignedIn();
       allow list: if isSignedIn() && (resource.data.followerUid == request.auth.uid || resource.data.followingUid == request.auth.uid);
-      allow create: if isValidId(followId) && isVerified() &&
+      allow create: if isValidId(followId) && isSignedIn() &&
         incoming().keys().hasAll(['followerUid', 'followingUid', 'createdAt']) &&
         incoming().keys().hasOnly(['followerUid', 'followingUid', 'createdAt']) &&
         incoming().followerUid == request.auth.uid &&
         incoming().followerUid != incoming().followingUid &&
         followId == request.auth.uid + '_' + incoming().followingUid;
       allow update: if false;
-      allow delete: if isValidId(followId) && isVerified() && existing().followerUid == request.auth.uid;
+      allow delete: if isValidId(followId) && isSignedIn() && existing().followerUid == request.auth.uid;
     }
 
     // Notifications
     match /notifications/{notifId} {
       allow get: if isValidId(notifId) && isSignedIn() && existing().recipientUid == request.auth.uid;
       allow list: if isSignedIn() && resource.data.recipientUid == request.auth.uid;
-      allow create: if isValidId(notifId) && isVerified() &&
+      allow create: if isValidId(notifId) && isSignedIn() &&
         isValidNotification(incoming()) &&
         (incoming().actorUid == request.auth.uid || isAdmin());
-      allow update: if isValidId(notifId) && isVerified() &&
+      allow update: if isValidId(notifId) && isSignedIn() &&
         isValidNotification(incoming()) &&
         existing().recipientUid == request.auth.uid &&
         incoming().diff(existing()).affectedKeys().hasOnly(['read']);
-      allow delete: if isValidId(notifId) && isVerified() && (existing().recipientUid == request.auth.uid || isAdmin());
+      allow delete: if isValidId(notifId) && isSignedIn() && (existing().recipientUid == request.auth.uid || isAdmin());
     }
 
     // Direct Message Conversations
     match /conversations/{convId} {
       allow get: if isValidId(convId) && isSignedIn() && request.auth.uid in existing().participants;
       allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
-      allow create: if isValidId(convId) && isVerified() &&
+      allow create: if isValidId(convId) && isSignedIn() &&
         incoming().keys().hasAll(['participants', 'updatedAt']) &&
         incoming().keys().hasOnly(['participants', 'participantProfiles', 'lastMessage', 'lastSenderUid', 'updatedAt']) &&
         incoming().participants is list &&
         incoming().participants.size() == 2 &&
         request.auth.uid in incoming().participants;
-      allow update: if isValidId(convId) && isVerified() &&
+      allow update: if isValidId(convId) && isSignedIn() &&
         request.auth.uid in existing().participants &&
         incoming().participants == existing().participants &&
         incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderUid', 'participantProfiles', 'updatedAt']);
@@ -356,7 +354,7 @@ service cloud.firestore {
       match /messages/{msgId} {
         allow get, list: if isValidId(convId) && isSignedIn() &&
           request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants;
-        allow create: if isValidId(convId) && isValidId(msgId) && isVerified() &&
+        allow create: if isValidId(convId) && isValidId(msgId) && isSignedIn() &&
           request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants &&
           incoming().keys().hasAll(['senderUid', 'text', 'createdAt']) &&
           incoming().keys().hasOnly(['senderUid', 'text', 'createdAt']) &&
@@ -368,18 +366,18 @@ service cloud.firestore {
 
     // Discipline & University Rooms
     match /rooms/{roomId} {
-      allow get: if isValidId(roomId);
-      allow list: if resource.data.category in ['discipline', 'university', 'project'];
-      allow create: if isValidId(roomId) && isVerified() &&
+      allow get: if isValidId(roomId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.category in ['discipline', 'university', 'project'];
+      allow create: if isValidId(roomId) && isSignedIn() &&
         incoming().keys().hasAll(['name', 'slug', 'category', 'description', 'membersCount', 'createdBy', 'createdAt']) &&
         incoming().keys().hasOnly(['name', 'slug', 'category', 'university', 'discipline', 'description', 'membersCount', 'createdBy', 'createdAt']) &&
         incoming().createdBy == request.auth.uid &&
         incoming().name is string && incoming().name.size() >= 3 && incoming().name.size() <= 100 &&
         incoming().description is string && incoming().description.size() <= 260 &&
         incoming().category in ['discipline', 'university', 'project'];
-      allow update: if isValidId(roomId) && isVerified() && (
-        isAdmin() ||
-        incoming().diff(existing()).affectedKeys().hasOnly(['membersCount'])
+      allow update: if isValidId(roomId) && isSignedIn() && (
+        incoming().diff(existing()).affectedKeys().hasOnly(['membersCount']) ||
+        isAdmin()
       );
       allow delete: if isValidId(roomId) && isAdmin();
     }
@@ -387,7 +385,7 @@ service cloud.firestore {
     // Moderation & Accuracy Reports
     match /reports/{reportId} {
       allow get, list: if isAdmin();
-      allow create: if isValidId(reportId) && isVerified() &&
+      allow create: if isValidId(reportId) && isSignedIn() &&
         incoming().keys().hasAll(['reporterUid', 'targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
         incoming().keys().hasOnly(['reporterUid', 'targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
         incoming().reporterUid == request.auth.uid &&
@@ -401,7 +399,7 @@ service cloud.firestore {
     match /verification_requests/{reqId} {
       allow get: if isValidId(reqId) && (isOwner(reqId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isValidId(reqId) && isVerified() && isOwner(reqId) &&
+      allow create: if isValidId(reqId) && isOwner(reqId) &&
         incoming().keys().hasAll(['uid', 'fullName', 'username', 'university', 'method', 'status', 'createdAt']) &&
         incoming().keys().hasOnly(['uid', 'fullName', 'username', 'university', 'method', 'schoolEmail', 'idPhotoUrl', 'status', 'createdAt']) &&
         incoming().uid == request.auth.uid &&
@@ -414,7 +412,7 @@ service cloud.firestore {
     match /invites/{inviteId} {
       allow get: if isValidId(inviteId) && isSignedIn() && (existing().inviterUid == request.auth.uid || existing().inviteeUid == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.inviterUid == request.auth.uid || isAdmin());
-      allow create: if isValidId(inviteId) && isVerified() &&
+      allow create: if isValidId(inviteId) && isSignedIn() &&
         incoming().keys().hasAll(['inviterUid', 'inviterUsername', 'inviteeUid', 'createdAt']) &&
         incoming().keys().hasOnly(['inviterUid', 'inviterUsername', 'inviteeUid', 'inviteeName', 'inviteeUsername', 'createdAt']) &&
         incoming().inviteeUid == request.auth.uid &&
@@ -422,7 +420,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // CMS Content
+    // CMS Content (Published articles/events readable; admin-only writes)
     match /cms_content/{docId} {
       allow get: if isValidId(docId) && (existing().status == 'published' || isAdmin());
       allow list: if resource.data.status == 'published' || isAdmin();
@@ -442,67 +440,69 @@ service cloud.firestore {
     match /tutorSessions/{sessionId} {
       allow get: if isValidId(sessionId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
-      allow create: if isValidId(sessionId) && isVerified() &&
+      allow create: if isValidId(sessionId) && isSignedIn() &&
         incoming().uid == request.auth.uid &&
         incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 140 &&
         incoming().messages is list && incoming().messages.size() <= 100;
-      allow update: if isValidId(sessionId) && isVerified() &&
+      allow update: if isValidId(sessionId) && isSignedIn() &&
         existing().uid == request.auth.uid &&
         incoming().uid == existing().uid &&
         incoming().messages is list && incoming().messages.size() <= 100;
-      allow delete: if isValidId(sessionId) && isVerified() && (existing().uid == request.auth.uid || isAdmin());
+      allow delete: if isValidId(sessionId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
     }
 
     // Uploaded Study Notes & Explainers (Strictly Private to Student)
     match /notes/{noteId} {
       allow get: if isValidId(noteId) && isSignedIn() && existing().uid == request.auth.uid;
       allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
-      allow create: if isValidId(noteId) && isVerified() &&
+      allow create: if isValidId(noteId) && isSignedIn() &&
         incoming().uid == request.auth.uid &&
         incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 160;
-      allow update: if isValidId(noteId) && isVerified() &&
+      allow update: if isValidId(noteId) && isSignedIn() &&
         existing().uid == request.auth.uid &&
         incoming().uid == existing().uid;
-      allow delete: if isValidId(noteId) && isVerified() && existing().uid == request.auth.uid;
+      allow delete: if isValidId(noteId) && isSignedIn() && existing().uid == request.auth.uid;
     }
 
     // Extracted Note Chunks (Strictly Private to Student)
     match /noteChunks/{chunkId} {
       allow get: if isValidId(chunkId) && isSignedIn() && existing().uid == request.auth.uid;
       allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
-      allow create: if isValidId(chunkId) && isVerified() &&
+      allow create: if isValidId(chunkId) && isSignedIn() &&
         incoming().uid == request.auth.uid &&
         incoming().noteId is string &&
         incoming().text is string && incoming().text.size() <= 20000;
       allow update: if false;
-      allow delete: if isValidId(chunkId) && isVerified() && existing().uid == request.auth.uid;
+      allow delete: if isValidId(chunkId) && isSignedIn() && existing().uid == request.auth.uid;
     }
 
-    // Nigerian Engineering Courses Catalog
+    // Nigerian Engineering Courses Catalog (Signed-in read; admin-only writes)
     match /courses/{courseId} {
-      allow get, list: if true;
+      allow get: if isValidId(courseId) && isSignedIn();
+      allow list: if isSignedIn();
       allow create, update, delete: if isValidId(courseId) && isAdmin();
     }
 
     // CBT Question Sets (Admin curated or Student-created)
     match /cbtSets/{setId} {
-      allow get: if isValidId(setId) && (existing().status == 'published' || (isSignedIn() && existing().createdBy == request.auth.uid) || isAdmin());
-      allow list: if resource.data.status == 'published' || (isSignedIn() && resource.data.createdBy == request.auth.uid) || isAdmin();
-      allow create: if isValidId(setId) && isVerified() &&
+      allow get: if isValidId(setId) && isSignedIn() && (existing().status == 'published' || existing().createdBy == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.status == 'published' || resource.data.createdBy == request.auth.uid || isAdmin());
+      allow create: if isValidId(setId) && isSignedIn() &&
         incoming().createdBy == request.auth.uid &&
         incoming().title is string && incoming().title.size() >= 2 && incoming().title.size() <= 140 &&
         incoming().questions is list && incoming().questions.size() >= 1 && incoming().questions.size() <= 50 &&
         incoming().status in ['published', 'draft'];
-      allow update: if isValidId(setId) && isVerified() && (
-        isAdmin() ||
-        (existing().createdBy == request.auth.uid && incoming().createdBy == existing().createdBy)
+      allow update: if isValidId(setId) && isSignedIn() && (
+        (existing().createdBy == request.auth.uid && incoming().createdBy == existing().createdBy) ||
+        isAdmin()
       );
-      allow delete: if isValidId(setId) && isVerified() && (existing().createdBy == request.auth.uid || isAdmin());
+      allow delete: if isValidId(setId) && isSignedIn() && (existing().createdBy == request.auth.uid || isAdmin());
     }
 
-    // Individual CBT Bank Questions (Optional admin granular bank)
+    // Individual CBT Bank Questions (Admin-managed)
     match /cbtQuestions/{questionId} {
-      allow get, list: if true;
+      allow get: if isValidId(questionId) && isSignedIn();
+      allow list: if isSignedIn();
       allow create, update, delete: if isValidId(questionId) && isAdmin();
     }
 
@@ -510,19 +510,19 @@ service cloud.firestore {
     match /cbtAttempts/{attemptId} {
       allow get: if isValidId(attemptId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
-      allow create: if isValidId(attemptId) && isVerified() &&
+      allow create: if isValidId(attemptId) && isSignedIn() &&
         incoming().uid == request.auth.uid &&
         incoming().scorePercent is number && incoming().scorePercent >= 0 && incoming().scorePercent <= 100 &&
         incoming().totalQuestions is number && incoming().totalQuestions >= 1;
       allow update: if false;
-      allow delete: if isValidId(attemptId) && isVerified() && (existing().uid == request.auth.uid || isAdmin());
+      allow delete: if isValidId(attemptId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
     }
 
     // SIWES Placements Directory (Curated + Admin-Approved Student Submissions)
     match /siwesPlacements/{placementId} {
-      allow get: if isValidId(placementId) && (existing().status == 'approved' || (isSignedIn() && existing().submittedBy == request.auth.uid) || isAdmin());
-      allow list: if resource.data.status == 'approved' || (isSignedIn() && resource.data.submittedBy == request.auth.uid) || isAdmin();
-      allow create: if isValidId(placementId) && isVerified() &&
+      allow get: if isValidId(placementId) && isSignedIn() && (existing().status == 'approved' || existing().submittedBy == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.status == 'approved' || resource.data.submittedBy == request.auth.uid || isAdmin());
+      allow create: if isValidId(placementId) && isSignedIn() &&
         incoming().companyName is string && incoming().companyName.size() >= 2 && incoming().companyName.size() <= 140 &&
         incoming().state is string && incoming().state.size() >= 2 && incoming().state.size() <= 60 &&
         incoming().submittedBy == request.auth.uid &&
@@ -532,8 +532,9 @@ service cloud.firestore {
 
     // SIWES Placement Student Reviews
     match /siwesReviews/{reviewId} {
-      allow get, list: if true;
-      allow create: if isValidId(reviewId) && isVerified() &&
+      allow get: if isValidId(reviewId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(reviewId) && isSignedIn() &&
         incoming().authorId == request.auth.uid &&
         incoming().placementId is string &&
         incoming().supervision is number && incoming().supervision >= 1 && incoming().supervision <= 5 &&
@@ -541,37 +542,37 @@ service cloud.firestore {
         incoming().stipend is number && incoming().stipend >= 1 && incoming().stipend <= 5 &&
         incoming().safety is number && incoming().safety >= 1 && incoming().safety <= 5 &&
         incoming().comment is string && incoming().comment.size() >= 5 && incoming().comment.size() <= 800;
-      allow update: if isValidId(reviewId) && isVerified() && (existing().authorId == request.auth.uid || isAdmin());
-      allow delete: if isValidId(reviewId) && isVerified() && (existing().authorId == request.auth.uid || isAdmin());
+      allow update: if isValidId(reviewId) && isSignedIn() && (existing().authorId == request.auth.uid || isAdmin());
+      allow delete: if isValidId(reviewId) && isSignedIn() && (existing().authorId == request.auth.uid || isAdmin());
     }
 
     // Student SIWES Applications Tracker (Private to Student)
     match /siwesApplications/{appId} {
       allow get: if isValidId(appId) && isSignedIn() && existing().uid == request.auth.uid;
       allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
-      allow create: if isValidId(appId) && isVerified() &&
+      allow create: if isValidId(appId) && isSignedIn() &&
         incoming().uid == request.auth.uid &&
         incoming().companyName is string && incoming().companyName.size() >= 2 && incoming().companyName.size() <= 140 &&
         incoming().status in ['Saved', 'Applied', 'Interview', 'Offer', 'Rejected'];
-      allow update: if isValidId(appId) && isVerified() &&
+      allow update: if isValidId(appId) && isSignedIn() &&
         existing().uid == request.auth.uid &&
         incoming().uid == existing().uid &&
         incoming().status in ['Saved', 'Applied', 'Interview', 'Offer', 'Rejected'];
-      allow delete: if isValidId(appId) && isVerified() && existing().uid == request.auth.uid;
+      allow delete: if isValidId(appId) && isSignedIn() && existing().uid == request.auth.uid;
     }
 
     // SIWES Logbook Entries (Private to Student)
     match /logbookEntries/{entryId} {
       allow get: if isValidId(entryId) && isSignedIn() && existing().uid == request.auth.uid;
       allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
-      allow create: if isValidId(entryId) && isVerified() &&
+      allow create: if isValidId(entryId) && isSignedIn() &&
         incoming().uid == request.auth.uid &&
         incoming().entryDate is string &&
         incoming().rawActivity is string && incoming().rawActivity.size() >= 3 && incoming().rawActivity.size() <= 4000;
-      allow update: if isValidId(entryId) && isVerified() &&
+      allow update: if isValidId(entryId) && isSignedIn() &&
         existing().uid == request.auth.uid &&
         incoming().uid == existing().uid;
-      allow delete: if isValidId(entryId) && isVerified() && existing().uid == request.auth.uid;
+      allow delete: if isValidId(entryId) && isSignedIn() && existing().uid == request.auth.uid;
     }
   }
 }

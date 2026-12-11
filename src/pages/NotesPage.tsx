@@ -35,7 +35,7 @@ import {
 import { db, storage } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { postAi, streamAi } from '../lib/aiClient';
+import { apiPost, apiStream } from '../lib/api';
 import { extractStudyFile, splitTextIntoChunks } from '../lib/fileExtractors';
 import { recordStudyActivity } from '../lib/streakUtils';
 import { RichMathContent } from '../components/ui/RichMathContent';
@@ -56,7 +56,7 @@ type NoteTab = 'explain' | 'glossary' | 'exam' | 'flashcards' | 'ask';
 const LOCAL_NOTES_CACHE = 'nigine_notes_cache_v1';
 
 export default function NotesPage() {
-  const { firebaseUser, userPrivate, isEmailVerified } = useAuth();
+  const { firebaseUser, userPrivate } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
 
@@ -158,8 +158,8 @@ export default function NotesPage() {
 
   const handleUploadAndExplain = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !isEmailVerified) {
-      addToast('Sign in with your verified NIGINE account to upload notes.', 'warning');
+    if (!firebaseUser) {
+      addToast('Sign in to your NIGINE account to upload notes.', 'warning');
       navigate('/auth');
       return;
     }
@@ -219,7 +219,7 @@ export default function NotesPage() {
         if (extracted.fileBase64 && extracted.mimeType) {
           setProcessingStep('Running OCR & engineering breakdown with Engi...');
           setProgressPct(60);
-          const res = await postAi<AiNoteResponse>('notes', {
+          const res = await apiPost<AiNoteResponse>('notes-explain', {
             title: finalTitle,
             fileBase64: extracted.fileBase64,
             mimeType: extracted.mimeType,
@@ -242,7 +242,7 @@ export default function NotesPage() {
           for (let i = 0; i < chunks.length; i++) {
             setProcessingStep(`Analyzing chunk ${i + 1} of ${chunks.length} with Engi...`);
             setProgressPct(40 + Math.round(((i + 1) / chunks.length) * 48));
-            const res = await postAi<AiNoteResponse>('notes', {
+            const res = await apiPost<AiNoteResponse>('notes-explain', {
               title: `${finalTitle} (Part ${i + 1})`,
               textChunk: chunks[i],
             });
@@ -266,7 +266,7 @@ export default function NotesPage() {
         for (let i = 0; i < chunks.length; i++) {
           setProcessingStep(`Explaining section ${i + 1} of ${chunks.length}...`);
           setProgressPct(30 + Math.round(((i + 1) / chunks.length) * 58));
-          const res = await postAi<AiNoteResponse>('notes', {
+          const res = await apiPost<AiNoteResponse>('notes-explain', {
             title: `${finalTitle} (Part ${i + 1})`,
             textChunk: chunks[i],
           });
@@ -382,7 +382,7 @@ export default function NotesPage() {
   const handleAskDocument = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeNote || !docQuestion.trim() || askingDoc) return;
-    if (!firebaseUser || !isEmailVerified) {
+    if (!firebaseUser) {
       addToast('Sign in to ask questions about your note.', 'warning');
       return;
     }
@@ -400,7 +400,7 @@ export default function NotesPage() {
 
     let accumulated = '';
     try {
-      await streamAi(
+      await apiStream(
         'notes-chat',
         {
           question: qText,

@@ -35,7 +35,7 @@ import {
 import { db } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { streamAi } from '../lib/aiClient';
+import { apiStream } from '../lib/api';
 import { recordStudyActivity } from '../lib/streakUtils';
 import { RichMathContent } from '../components/ui/RichMathContent';
 import { ENGINEERING_DISCIPLINES, ENGINEERING_LEVELS } from '../data/universities';
@@ -90,7 +90,7 @@ const STARTER_PROMPTS = [
 const LOCAL_SESSIONS_KEY = 'nigine_tutor_sessions_cache_v1';
 
 export default function TutorPage() {
-  const { firebaseUser, profile, userPrivate, isEmailVerified } = useAuth();
+  const { firebaseUser, profile, userPrivate } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -241,7 +241,7 @@ export default function TutorPage() {
     updatedMessages: TutorMessage[],
     titleText: string
   ) => {
-    if (!firebaseUser || !isEmailVerified) return;
+    if (!firebaseUser) return;
     const now = new Date().toISOString();
     const existing = sessions.find((s) => s.id === sid);
     const payload: Omit<TutorSession, 'id'> = {
@@ -270,8 +270,8 @@ export default function TutorPage() {
     const cleanPrompt = promptText.trim();
     if (!cleanPrompt || isStreaming) return;
 
-    if (!firebaseUser || !isEmailVerified) {
-      addToast('Sign in with your verified NIGINE account to study with Engi.', 'warning');
+    if (!firebaseUser) {
+      addToast('Sign in to your NIGINE account to study with Engi.', 'warning');
       navigate('/auth');
       return;
     }
@@ -313,7 +313,7 @@ export default function TutorPage() {
 
     let accumulated = '';
     try {
-      await streamAi(
+      await apiStream(
         'tutor',
         {
           message: cleanPrompt,
@@ -375,7 +375,7 @@ export default function TutorPage() {
   };
 
   const handleSaveToNotes = async (msg: TutorMessage) => {
-    if (!firebaseUser || !isEmailVerified) {
+    if (!firebaseUser) {
       addToast('Sign in to save study notes.', 'warning');
       return;
     }
@@ -412,7 +412,7 @@ export default function TutorPage() {
   };
 
   const handleShareToCommunity = async (msg: TutorMessage) => {
-    if (!firebaseUser || !profile || !isEmailVerified) {
+    if (!firebaseUser || !profile) {
       addToast('Complete your student profile to share to the Community.', 'warning');
       return;
     }

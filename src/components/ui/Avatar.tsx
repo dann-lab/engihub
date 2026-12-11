@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { getInitials } from '../../lib/moderation';
 
 interface AvatarProps {
@@ -16,8 +16,31 @@ const SIZE_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
   xl: 'w-24 h-24 text-2xl',
 };
 
+const BG_PALETTE = [
+  'bg-[#E85D04] text-white',
+  'bg-[#0F766E] text-white',
+  'bg-[#1D4ED8] text-white',
+  'bg-[#047857] text-white',
+  'bg-[#B45309] text-white',
+  'bg-[#334155] text-white',
+];
+
+function pickColorClass(name: string): string {
+  const str = (name || 'NG').trim();
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  return BG_PALETTE[hash % BG_PALETTE.length];
+}
+
 export function Avatar({ src, name, size = 'md', className = '' }: AvatarProps) {
   const [failed, setFailed] = useState(false);
+
+  // Reset fallback if a new avatar URL is uploaded
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (src && !failed) {
     return (
@@ -35,7 +58,7 @@ export function Avatar({ src, name, size = 'md', className = '' }: AvatarProps) 
   return (
     <div
       aria-label={name}
-      className={`${SIZE_CLASSES[size]} rounded-full bg-[#0D1117] dark:bg-[#1E293B] text-[#F7F6F2] border border-slate-300 dark:border-slate-700 font-display font-bold flex items-center justify-center shrink-0 select-none ${className}`}
+      className={`${SIZE_CLASSES[size]} ${pickColorClass(name)} rounded-full border border-white/20 dark:border-slate-700 font-display font-bold flex items-center justify-center shrink-0 select-none ${className}`}
     >
       {getInitials(name || 'NG')}
     </div>

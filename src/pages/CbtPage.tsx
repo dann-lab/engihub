@@ -36,7 +36,7 @@ import {
 import { db } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { postAi } from '../lib/aiClient';
+import { apiPost } from '../lib/api';
 import {
   getEffectiveDisplayStreak,
   readLocalStreak,
@@ -93,7 +93,7 @@ function formatClock(totalSeconds: number): string {
 }
 
 export default function CbtPage() {
-  const { firebaseUser, profile, userPrivate, isEmailVerified } = useAuth();
+  const { firebaseUser, profile, userPrivate } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -119,6 +119,7 @@ export default function CbtPage() {
   const [noteSourceText, setNoteSourceText] = useState('');
   const [noteSourceTitle, setNoteSourceTitle] = useState('');
   const [generating, setGenerating] = useState(false);
+  const [genProgressText, setGenProgressText] = useState('');
 
   // Student Custom Set Builder Modal
   const [showBuilder, setShowBuilder] = useState(false);
@@ -372,7 +373,7 @@ export default function CbtPage() {
       }
 
       const nextStreak = await recordStudyActivity({
-        uid: firebaseUser && isEmailVerified ? firebaseUser.uid : undefined,
+        uid: firebaseUser ? firebaseUser.uid : undefined,
         currentStreak: userPrivate?.streakCount,
         lastStudyDate: userPrivate?.lastStudyDate,
         currentQuestions: userPrivate?.totalQuestionsAnswered,
@@ -382,7 +383,7 @@ export default function CbtPage() {
       });
       setLocalStreak(nextStreak);
 
-      if (firebaseUser && isEmailVerified) {
+      if (firebaseUser) {
         try {
           const { id, ...payload } = attemptObj;
           await setDoc(doc(db, 'cbtAttempts', id), payload);
@@ -391,7 +392,7 @@ export default function CbtPage() {
         }
       }
     },
-    [activeSet, activeMode, answers, startedAtMs, firebaseUser, isEmailVerified, userPrivate, attempts, addToast]
+    [activeSet, activeMode, answers, startedAtMs, firebaseUser, userPrivate, attempts, addToast]
   );
 
   // Countdown Timer with Auto-Submit at 00:00
@@ -411,24 +412,50 @@ export default function CbtPage() {
   }, [stage, activeSet, secondsLeft, finalizeExam]);
 
   const handleGenerateAiCbt = async (overrideTopic?: string) => {
-    if (!firebaseUser || !isEmailVerified) {
-      addToast('Sign in with your verified NIGINE account to generate AI CBT sets.', 'warning');
+    if (!firebaseUser) {
+      addToast('Sign in to your NIGINE account to generate AI CBT sets.', 'warning');
       navigate('/auth');
       return;
     }
     const targetTopic = (overrideTopic ?? genTopic).trim() || `${genCourse} Core Exam Topics`;
     setGenerating(true);
+    setGenProgressText('');
     try {
-      const res = await postAi<AiCbtResponse>('cbt', {
-        course: genCourse.trim() || 'General Engineering',
-        topic: targetTopic,
-        count: genCount,
-        difficulty: genDifficulty,
-        questionTypes: genTypes.length ? genTypes : ['mcq'],
-        sourceText: noteSourceText || '',
-      });
+      const BATCH_SIZE = 10;
+      const totalBatches = Math.ceil(genCount / BATCH_SIZE);
+      const collected: AiCbtResponse['questions'] = [];
+      const seenStems = new Set<string>();
 
-      const normalized: CbtQuestion[] = (res.questions || []).map((q, idx) => ({
+      for (let b = 0; b < totalBatches; b++) {
+        const remaining = genCount - collected.length;
+        if (remaining <= 0) break;
+        const batchCount = Math.min(BATCH_SIZE, remaining);
+        setGenProgressText(
+          totalBatches > 1
+            ? `Generating batch ${b + 1} of ${totalBatches} (${collected.length}/${genCount} ready)...`
+            : `Generating ${batchCount} validated questions...`
+        );
+
+        const res = await apiPost<AiCbtResponse>('cbt-generate', {
+          course: genCourse.trim() || 'General Engineering',
+          topic: targetTopic,
+          count: batchCount,
+          difficulty: genDifficulty,
+          questionTypes: genTypes.length ? genTypes : ['mcq'],
+          sourceText: noteSourceText || '',
+          excludeQuestions: Array.from(seenStems).slice(0, 15),
+        });
+
+        for (const q of res.questions || []) {
+          const stemKey = q.question.trim().toLowerCase().slice(0, 100);
+          if (!seenStems.has(stemKey)) {
+            seenStems.add(stemKey);
+            collected.push(q);
+          }
+        }
+      }
+
+      const normalized: CbtQuestion[] = collected.slice(0, genCount).map((q, idx) => ({
         id: `aiq_${Date.now()}_${idx}`,
         type: (q.type === 'tf' ? 'true_false' : q.type) as CbtQuestionType,
         topic: q.topic || targetTopic,
@@ -465,9 +492,10 @@ export default function CbtPage() {
 
       startExamSet(generatedSet, genMode);
     } catch (err: unknown) {
-      addToast(err instanceof Error ? err.message : 'Failed to generate CBT.', 'error');
+      addToast(err instanceof Error ? err.message : 'The AI is busy, try again in a moment.', 'error');
     } finally {
       setGenerating(false);
+      setGenProgressText('');
     }
   };
 
@@ -476,7 +504,7 @@ export default function CbtPage() {
     setSavingPlan(true);
     try {
       localStorage.setItem(LOCAL_EXAM_PLAN_KEY, JSON.stringify({ examTitle, examDate }));
-      if (firebaseUser && isEmailVerified) {
+      if (firebaseUser) {
         await updateDoc(doc(db, 'users', firebaseUser.uid), {
           examTitle: examTitle.trim().slice(0, 90),
           examDate,
@@ -493,8 +521,8 @@ export default function CbtPage() {
 
   const handleSaveCustomSet = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !isEmailVerified) {
-      addToast('Sign in with your verified account to publish a CBT set.', 'warning');
+    if (!firebaseUser) {
+      addToast('Sign in to publish a CBT set.', 'warning');
       return;
     }
     const validQs = builderQuestions.filter(
@@ -554,7 +582,7 @@ export default function CbtPage() {
   };
 
   const handleShareScoreToCommunity = async () => {
-    if (!firebaseUser || !profile || !isEmailVerified || !lastAttempt) {
+    if (!firebaseUser || !profile || !lastAttempt) {
       addToast('Sign in with your completed profile to post to the Community.', 'warning');
       return;
     }
@@ -1244,7 +1272,7 @@ export default function CbtPage() {
                     onChange={(e) => setGenCount(Number(e.target.value))}
                     className="w-full px-2.5 py-2 text-sm rounded-lg border border-ink-900/15 dark:border-paper-100/15 bg-paper-50 dark:bg-ink-950"
                   >
-                    {[3, 5, 8, 10, 15].map((n) => (
+                    {[3, 5, 8, 10, 15, 20].map((n) => (
                       <option key={n} value={n}>
                         {n} Qs
                       </option>
@@ -1322,7 +1350,7 @@ export default function CbtPage() {
                 {generating ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    Validating questions & starting CBT...
+                    {genProgressText || 'Validating questions & starting CBT...'}
                   </>
                 ) : (
                   <>

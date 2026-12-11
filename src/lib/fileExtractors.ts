@@ -9,7 +9,9 @@ export interface ExtractedFilePayload {
   previewExcerpt: string;
 }
 
-export function splitTextIntoChunks(rawText: string, maxChars = 7500): string[] {
+const MAX_INLINE_PDF_BYTES = 3.2 * 1024 * 1024; // ~4.3 MB base64, safely under Netlify's 6 MB limit
+
+export function splitTextIntoChunks(rawText: string, maxChars = 7000): string[] {
   const clean = rawText.replace(/\r\n/g, '\n').trim();
   if (!clean) return [];
   if (clean.length <= maxChars) return [clean];
@@ -26,7 +28,6 @@ export function splitTextIntoChunks(rawText: string, maxChars = 7500): string[] 
       if (para.length <= maxChars) {
         current = para;
       } else {
-        // Hard slice huge single paragraph
         for (let i = 0; i < para.length; i += maxChars) {
           chunks.push(para.slice(i, i + maxChars));
         }
@@ -35,7 +36,7 @@ export function splitTextIntoChunks(rawText: string, maxChars = 7500): string[] 
     }
   }
   if (current) chunks.push(current);
-  return chunks.slice(0, 6); // Keep reasonable chunk count for fast processing
+  return chunks.slice(0, 8);
 }
 
 async function readFileAsBase64(file: Blob): Promise<string> {
@@ -53,7 +54,7 @@ async function compressImageForOcr(file: File): Promise<{ base64: string; mimeTy
     const url = URL.createObjectURL(file);
     img.onload = () => {
       URL.revokeObjectURL(url);
-      const maxDim = 1600;
+      const maxDim = 1400;
       let { width, height } = img;
       if (width > maxDim || height > maxDim) {
         if (width > height) {
@@ -73,7 +74,12 @@ async function compressImageForOcr(file: File): Promise<{ base64: string; mimeTy
         return;
       }
       ctx.drawImage(img, 0, 0, width, height);
-      const base64 = canvas.toDataURL('image/jpeg', 0.85);
+      let quality = 0.78;
+      let base64 = canvas.toDataURL('image/jpeg', quality);
+      while (base64.length > 2.2 * 1024 * 1024 && quality > 0.5) {
+        quality -= 0.1;
+        base64 = canvas.toDataURL('image/jpeg', quality);
+      }
       resolve({ base64, mimeType: 'image/jpeg' });
     };
     img.onerror = () => {
@@ -102,7 +108,6 @@ async function extractPptxText(file: File): Promise<string> {
   const slideTexts: string[] = [];
   for (let i = 0; i < slideEntries.length; i++) {
     const xml = await zip.files[slideEntries[i]].async('string');
-    // Extract text runs inside <a:t>...</a:t>
     const matches = Array.from(xml.matchAll(/<a:t[^>]*>([\s\S]*?)<\/a:t>/g)).map((m) =>
       m[1]
         .replace(/&amp;/g, '&')
@@ -124,10 +129,15 @@ export async function extractStudyFile(file: File): Promise<ExtractedFilePayload
   const lower = file.name.toLowerCase();
   const maxBytes = 10 * 1024 * 1024;
   if (file.size > maxBytes) {
-    throw new Error('File is larger than 10 MB. Split the PDF or upload a smaller pack.');
+    throw new Error('File is larger than 10 MB. Split the file or paste text in sections.');
   }
 
   if (file.type === 'application/pdf' || lower.endsWith('.pdf')) {
+    if (file.size > MAX_INLINE_PDF_BYTES) {
+      throw new Error(
+        'PDF is larger than 3.2 MB. Split it into smaller chapters (under 3 MB each) or copy-paste the text so it processes cleanly on mobile data.'
+      );
+    }
     const base64 = await readFileAsBase64(file);
     return {
       fileType: 'pdf',
@@ -187,5 +197,5 @@ export async function extractStudyFile(file: File): Promise<ExtractedFilePayload
     };
   }
 
-  throw new Error('Supported formats: PDF, DOCX, PPTX, TXT, or JPG/PNG/WEBP note photos.');
+  throw new Error('Supported formats: PDF (under 3.2 MB), DOCX, PPTX, TXT, or JPG/PNG/WEBP note photos.');
 }

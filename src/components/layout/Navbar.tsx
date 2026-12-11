@@ -9,6 +9,7 @@ import { GlobalSearchModal } from './GlobalSearchModal';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { db } from '../../lib/firebase';
+import { registerFirestoreListener } from '../../lib/sessionCleanup';
 
 const NAV_LINKS = [
   { label: 'Tutor', to: '/tutor' },
@@ -29,7 +30,8 @@ const EXTRA_MOBILE_LINKS = [
 
 export function Navbar() {
   const { theme, toggleTheme } = useTheme();
-  const { firebaseUser, profile, isAdmin } = useAuth();
+  const { authStatus, firebaseUser, profile, isAdmin } = useAuth();
+  const isSignedIn = authStatus === 'signedIn' && Boolean(firebaseUser);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -51,7 +53,7 @@ export function Navbar() {
   }, []);
 
   useEffect(() => {
-    if (!firebaseUser || !firebaseUser.emailVerified) {
+    if (!isSignedIn || !firebaseUser) {
       setUnreadCount(0);
       return;
     }
@@ -60,13 +62,15 @@ export function Navbar() {
       where('recipientUid', '==', firebaseUser.uid),
       where('read', '==', false)
     );
-    const unsub = onSnapshot(
-      q,
-      (snap) => setUnreadCount(snap.size),
-      () => setUnreadCount(0)
+    const unsub = registerFirestoreListener(
+      onSnapshot(
+        q,
+        (snap) => setUnreadCount(snap.size),
+        () => setUnreadCount(0)
+      )
     );
     return unsub;
-  }, [firebaseUser]);
+  }, [isSignedIn, firebaseUser]);
 
   return (
     <>
@@ -120,7 +124,7 @@ export function Navbar() {
               {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
-            {firebaseUser && profile ? (
+            {isSignedIn && profile ? (
               <div className="hidden sm:flex items-center gap-2">
                 {isAdmin && (
                   <Link
@@ -155,7 +159,7 @@ export function Navbar() {
               </div>
             ) : (
               <Link
-                to="/auth"
+                to="/login"
                 className="hidden sm:inline-flex items-center rounded-lg bg-[#E85D04] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#d15203] transition-colors whitespace-nowrap"
               >
                 Join Community
@@ -210,7 +214,7 @@ export function Navbar() {
                 </NavLink>
               )}
               <div className="pt-4 mt-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-3">
-                {firebaseUser && profile ? (
+                {isSignedIn && profile ? (
                   <>
                     <Link
                       to={`/u/${profile.username}`}
@@ -233,7 +237,7 @@ export function Navbar() {
                   </>
                 ) : (
                   <Link
-                    to="/auth"
+                    to="/login"
                     className="w-full text-center rounded-lg bg-[#E85D04] px-4 py-3 text-sm font-semibold text-white"
                   >
                     Sign in or Join NIGINE

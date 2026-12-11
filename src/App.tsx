@@ -4,6 +4,12 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { AuthProvider } from './context/AuthContext';
+import {
+  OwnProfileRedirect,
+  PublicOnlyAuthRoute,
+  RequireAdmin,
+  RequireAuth,
+} from './components/auth/RouteGuards';
 import { SmoothScrollProvider } from './components/ui/SmoothScrollProvider';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
 import { CustomCursor } from './components/ui/CustomCursor';
@@ -38,6 +44,7 @@ const BookmarksPage = lazy(() => import('./pages/BookmarksPage').then((m) => ({ 
 const InvitesPage = lazy(() => import('./pages/InvitesPage').then((m) => ({ default: m.InvitesPage })));
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
+const StatusPage = lazy(() => import('./pages/StatusPage').then((m) => ({ default: m.StatusPage })));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
 
 function PageLoader() {
@@ -69,13 +76,8 @@ function AnimatedRoutes() {
           >
             <Suspense fallback={<PageLoader />}>
               <Routes location={location}>
+                {/* Public Landing & Info Routes */}
                 <Route path="/" element={<HomePage />} />
-                <Route path="/tutor" element={<TutorPage />} />
-                <Route path="/notes" element={<NotesPage />} />
-                <Route path="/cbt" element={<CbtPage />} />
-                <Route path="/courses" element={<CoursesPage />} />
-                <Route path="/siwes" element={<SiwesPage />} />
-
                 <Route path="/about" element={<AboutPage />} />
                 <Route path="/resources" element={<ResourcesPage />} />
                 <Route path="/events" element={<EventsPage />} />
@@ -83,21 +85,200 @@ function AnimatedRoutes() {
                 <Route path="/blog/:slug" element={<BlogDetailPage />} />
                 <Route path="/contact" element={<ContactPage />} />
 
-                <Route path="/auth" element={<AuthPage />} />
-                <Route path="/signup" element={<AuthPage />} />
-                <Route path="/onboarding" element={<OnboardingPage />} />
+                {/* Public-Only Auth Routes (redirect signed-in users to home feed / `from`) */}
+                <Route
+                  path="/login"
+                  element={
+                    <PublicOnlyAuthRoute>
+                      <AuthPage />
+                    </PublicOnlyAuthRoute>
+                  }
+                />
+                <Route
+                  path="/signup"
+                  element={
+                    <PublicOnlyAuthRoute>
+                      <AuthPage />
+                    </PublicOnlyAuthRoute>
+                  }
+                />
+                <Route
+                  path="/forgot-password"
+                  element={
+                    <PublicOnlyAuthRoute>
+                      <AuthPage />
+                    </PublicOnlyAuthRoute>
+                  }
+                />
+                <Route
+                  path="/auth"
+                  element={
+                    <PublicOnlyAuthRoute>
+                      <AuthPage />
+                    </PublicOnlyAuthRoute>
+                  }
+                />
 
-                <Route path="/community" element={<CommunityFeedPage />} />
-                <Route path="/community/post/:id" element={<PostDetailPage />} />
-                <Route path="/community/rooms" element={<RoomsPage />} />
-                <Route path="/community/rooms/:roomId" element={<RoomsPage />} />
-                <Route path="/community/messages" element={<MessagesPage />} />
-                <Route path="/community/notifications" element={<NotificationsPage />} />
-                <Route path="/community/bookmarks" element={<BookmarksPage />} />
-                <Route path="/community/invites" element={<InvitesPage />} />
-                <Route path="/u/:username" element={<ProfilePage />} />
+                {/* Private Onboarding Route */}
+                <Route
+                  path="/onboarding"
+                  element={
+                    <RequireAuth allowOnboarding>
+                      <OnboardingPage />
+                    </RequireAuth>
+                  }
+                />
 
-                <Route path="/admin" element={<AdminPage />} />
+                {/* Private Study & SIWES Routes */}
+                <Route
+                  path="/tutor"
+                  element={
+                    <RequireAuth>
+                      <TutorPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/notes"
+                  element={
+                    <RequireAuth>
+                      <NotesPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/cbt"
+                  element={
+                    <RequireAuth>
+                      <CbtPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/courses"
+                  element={
+                    <RequireAuth>
+                      <CoursesPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/siwes"
+                  element={
+                    <RequireAuth>
+                      <SiwesPage />
+                    </RequireAuth>
+                  }
+                />
+
+                {/* Private Community, Messages & Profile Routes */}
+                <Route
+                  path="/community"
+                  element={
+                    <RequireAuth>
+                      <CommunityFeedPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/community/post/:id"
+                  element={
+                    <RequireAuth>
+                      <PostDetailPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/community/rooms"
+                  element={
+                    <RequireAuth>
+                      <RoomsPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/community/rooms/:roomId"
+                  element={
+                    <RequireAuth>
+                      <RoomsPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/community/messages"
+                  element={
+                    <RequireAuth>
+                      <MessagesPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/community/notifications"
+                  element={
+                    <RequireAuth>
+                      <NotificationsPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/community/bookmarks"
+                  element={
+                    <RequireAuth>
+                      <BookmarksPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/community/invites"
+                  element={
+                    <RequireAuth>
+                      <InvitesPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/u/:username"
+                  element={
+                    <RequireAuth>
+                      <ProfilePage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/profile"
+                  element={
+                    <RequireAuth>
+                      <OwnProfileRedirect />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/settings"
+                  element={
+                    <RequireAuth>
+                      <OwnProfileRedirect />
+                    </RequireAuth>
+                  }
+                />
+
+                {/* Admin-Only Routes */}
+                <Route
+                  path="/admin"
+                  element={
+                    <RequireAdmin>
+                      <AdminPage />
+                    </RequireAdmin>
+                  }
+                />
+                <Route
+                  path="/status"
+                  element={
+                    <RequireAdmin>
+                      <StatusPage />
+                    </RequireAdmin>
+                  }
+                />
+
                 <Route path="*" element={<NotFoundPage />} />
               </Routes>
             </Suspense>
@@ -115,15 +296,15 @@ export default function App() {
     <ErrorBoundary>
       <ThemeProvider>
         <ToastProvider>
-          <AuthProvider>
-            <BrowserRouter>
+          <BrowserRouter>
+            <AuthProvider>
               <SmoothScrollProvider>
                 <CustomCursor />
                 <OfflineIndicator />
                 <AnimatedRoutes />
               </SmoothScrollProvider>
-            </BrowserRouter>
-          </AuthProvider>
+            </AuthProvider>
+          </BrowserRouter>
         </ToastProvider>
       </ThemeProvider>
     </ErrorBoundary>

@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Check, Search, ShieldCheck, Upload, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
+import { sanitizeReturnPath } from '../components/auth/RouteGuards';
 import {
   ENGINEERING_DISCIPLINES,
   LEVELS,
@@ -14,11 +15,13 @@ import { compressImageFile, uploadImageToStorage } from '../lib/imageUtils';
 
 export function OnboardingPage() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const safeFrom = sanitizeReturnPath(params.get('from'));
   const { toast } = useToast();
   const {
+    authStatus,
     firebaseUser,
     profile,
-    isEmailVerified,
     checkUsernameAvailable,
     completeOnboarding,
   } = useAuth();
@@ -46,10 +49,10 @@ export function OnboardingPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!firebaseUser) navigate('/auth', { replace: true });
-    else if (!isEmailVerified) navigate('/auth', { replace: true });
-    else if (profile) navigate('/community', { replace: true });
-  }, [firebaseUser, isEmailVerified, profile, navigate]);
+    if (authStatus === 'loading') return;
+    if (authStatus === 'signedOut' || !firebaseUser) navigate('/login', { replace: true });
+    else if (profile) navigate(safeFrom, { replace: true });
+  }, [authStatus, firebaseUser, profile, navigate, safeFrom]);
 
   const filteredInstitutions = useMemo(() => {
     const q = uniQuery.trim().toLowerCase();
@@ -119,7 +122,7 @@ export function OnboardingPage() {
 
       window.sessionStorage.removeItem('nigine_ref');
       toast('Profile created! Welcome to NIGINE.', 'success');
-      navigate('/community', { replace: true });
+      navigate(safeFrom, { replace: true });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not finish onboarding. Try again.');
     } finally {

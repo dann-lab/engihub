@@ -1,17 +1,28 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    function isVerified() {
-      return request.auth != null && request.auth.token.email_verified == true;
+    function isSignedIn() {
+      return request.auth != null;
     }
 
-    function isValidImage() {
-      return request.resource.size < 5 * 1024 * 1024 &&
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'danielolorunlana59@gmail.com';
+    }
+
+    function isValidProfileImage() {
+      return request.resource.size <= 2 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    function isValidPostImage() {
+      return request.resource.size <= 5 * 1024 * 1024 &&
         request.resource.contentType.matches('image/(jpeg|png|webp)');
     }
 
     function isValidStudyDoc() {
-      return request.resource.size < 10 * 1024 * 1024 && (
+      return request.resource.size <= 10 * 1024 * 1024 && (
         request.resource.contentType.matches('image/(jpeg|png|webp)') ||
         request.resource.contentType == 'application/pdf' ||
         request.resource.contentType == 'text/plain' ||
@@ -21,57 +32,54 @@ service firebase.storage {
     }
 
     function isValidCvDoc() {
-      return request.resource.size < 5 * 1024 * 1024 && (
+      return request.resource.size <= 5 * 1024 * 1024 && (
         request.resource.contentType == 'application/pdf' ||
         request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
       );
     }
 
-    // Public avatars & banners scoped to owner UID
+    // Profile avatars & covers: public read, owner-only write, images only, max 2 MB
     match /users/{uid}/{fileName} {
       allow read: if true;
-      allow write: if isVerified() && request.auth.uid == uid && isValidImage();
-      allow delete: if isVerified() && request.auth.uid == uid;
+      allow write: if isSignedIn() && request.auth.uid == uid && isValidProfileImage();
+      allow delete: if isSignedIn() && request.auth.uid == uid;
     }
 
     // Community post photos scoped to uploader UID
     match /posts/{uid}/{fileName} {
       allow read: if true;
-      allow write: if isVerified() && request.auth.uid == uid && isValidImage();
-      allow delete: if isVerified() && request.auth.uid == uid;
+      allow write: if isSignedIn() && request.auth.uid == uid && isValidPostImage();
+      allow delete: if isSignedIn() && request.auth.uid == uid;
     }
 
     // Private uploaded lecture notes, slides, and photos (owner only)
     match /notes/{uid}/{fileName} {
-      allow read: if isVerified() && request.auth.uid == uid;
-      allow write: if isVerified() && request.auth.uid == uid && isValidStudyDoc();
-      allow delete: if isVerified() && request.auth.uid == uid;
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow write: if isSignedIn() && request.auth.uid == uid && isValidStudyDoc();
+      allow delete: if isSignedIn() && request.auth.uid == uid;
     }
 
     // Private student CVs for SIWES (owner only)
     match /cvs/{uid}/{fileName} {
-      allow read: if isVerified() && request.auth.uid == uid;
-      allow write: if isVerified() && request.auth.uid == uid && isValidCvDoc();
-      allow delete: if isVerified() && request.auth.uid == uid;
+      allow read: if isSignedIn() && request.auth.uid == uid;
+      allow write: if isSignedIn() && request.auth.uid == uid && isValidCvDoc();
+      allow delete: if isSignedIn() && request.auth.uid == uid;
     }
 
-    // Student ID verification photos (private to owner and admin email)
+    // Student ID verification photos (private to owner and admin)
     match /verifications/{uid}/{fileName} {
-      allow read: if isVerified() && (
-        request.auth.uid == uid ||
-        request.auth.token.email == 'danielolorunlana59@gmail.com'
-      );
-      allow write: if isVerified() && request.auth.uid == uid && isValidImage();
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if isSignedIn() && request.auth.uid == uid && isValidPostImage();
+      allow delete: if isSignedIn() && (request.auth.uid == uid || isAdmin());
     }
 
     // CMS cover images (admin upload only)
     match /cms/{fileName} {
       allow read: if true;
-      allow write: if isVerified() &&
-        request.auth.token.email == 'danielolorunlana59@gmail.com' &&
-        isValidImage();
+      allow write, delete: if isAdmin() && isValidPostImage();
     }
 
+    // Default deny for everything else
     match /{allPaths=**} {
       allow read, write: if false;
     }

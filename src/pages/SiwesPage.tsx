@@ -45,7 +45,7 @@ import {
 import { db, storage } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { postAi } from '../lib/aiClient';
+import { apiPost } from '../lib/api';
 import { getNigeriaDateKey } from '../lib/streakUtils';
 import { NigeriaPlacementMap } from '../components/siwes/NigeriaPlacementMap';
 import { NIGERIAN_STATES, STARTER_SIWES_PLACEMENTS } from '../data/learningSeedData';
@@ -87,7 +87,7 @@ function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): nu
 }
 
 export default function SiwesPage() {
-  const { firebaseUser, profile, userPrivate, isEmailVerified } = useAuth();
+  const { firebaseUser, profile, userPrivate } = useAuth();
   const { addToast } = useToast();
   const navigate = useNavigate();
 
@@ -368,7 +368,7 @@ export default function SiwesPage() {
   };
 
   const handleTrackPlacement = async (p: SiwesPlacement) => {
-    if (!firebaseUser || !isEmailVerified) {
+    if (!firebaseUser) {
       addToast('Sign in to save placements to your Application Tracker.', 'warning');
       navigate('/auth');
       return;
@@ -400,7 +400,7 @@ export default function SiwesPage() {
   const handleSubmitReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedPlacement) return;
-    if (!firebaseUser || !profile || !isEmailVerified) {
+    if (!firebaseUser || !profile) {
       addToast('Sign in with your completed profile to post a SIWES review.', 'warning');
       return;
     }
@@ -435,8 +435,8 @@ export default function SiwesPage() {
 
   const handleSubmitPlacement = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !isEmailVerified) {
-      addToast('Sign in with your verified account to submit a SIWES placement.', 'warning');
+    if (!firebaseUser) {
+      addToast('Sign in to submit a SIWES placement.', 'warning');
       return;
     }
     setSubmittingPlacement(true);
@@ -478,7 +478,7 @@ export default function SiwesPage() {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !isEmailVerified) {
+    if (!firebaseUser) {
       addToast('Sign in to save your SIWES profile.', 'warning');
       return;
     }
@@ -506,7 +506,7 @@ export default function SiwesPage() {
   };
 
   const handleUploadCv = async (file: File) => {
-    if (!firebaseUser || !isEmailVerified) {
+    if (!firebaseUser) {
       addToast('Sign in to upload your private CV.', 'warning');
       return;
     }
@@ -537,7 +537,7 @@ export default function SiwesPage() {
 
   const handleAddManualApplication = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !isEmailVerified || !newAppCompany.trim()) return;
+    if (!firebaseUser || !newAppCompany.trim()) return;
     const now = new Date().toISOString();
     try {
       await addDoc(collection(db, 'siwesApplications'), {
@@ -560,14 +560,14 @@ export default function SiwesPage() {
   };
 
   const handleGenerateLetter = async () => {
-    if (!firebaseUser || !isEmailVerified) {
+    if (!firebaseUser) {
       addToast('Sign in to generate a tailored SIWES application letter.', 'warning');
       navigate('/auth');
       return;
     }
     setGeneratingLetter(true);
     try {
-      const res = await postAi<{ result: string }>('siwes', {
+      const res = await apiPost<{ result: string }>('siwes-match', {
         task: 'letter',
         payload: {
           fullName: profile?.fullName || 'Engineering Student',
@@ -588,7 +588,7 @@ export default function SiwesPage() {
   };
 
   const handleInterviewTurn = async (studentReply?: string) => {
-    if (!firebaseUser || !isEmailVerified) {
+    if (!firebaseUser) {
       addToast('Sign in to practise SIWES interviews with Engi.', 'warning');
       navigate('/auth');
       return;
@@ -601,7 +601,7 @@ export default function SiwesPage() {
       setInterviewMsgs([]);
     }
     try {
-      const res = await postAi<{ result: string }>('siwes', {
+      const res = await apiPost<{ result: string }>('siwes-match', {
         task: 'interview',
         payload: {
           companyName: interviewCompany,
@@ -623,15 +623,14 @@ export default function SiwesPage() {
       addToast('Write a few rough notes about what you did on site or in the workshop first.', 'warning');
       return;
     }
-    if (!firebaseUser || !isEmailVerified) {
+    if (!firebaseUser) {
       addToast('Sign in to polish logbook entries with Engi.', 'warning');
       return;
     }
     setPolishingLog(true);
     try {
-      const res = await postAi<{ result: string }>('siwes', {
-        task: 'logbook',
-        payload: { roughNotes: logRaw },
+      const res = await apiPost<{ result: string }>('logbook-help', {
+        roughNotes: logRaw,
       });
       setLogPolished(res.result || '');
     } catch (err: unknown) {
@@ -643,7 +642,7 @@ export default function SiwesPage() {
 
   const handleSaveLogEntry = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!firebaseUser || !isEmailVerified) {
+    if (!firebaseUser) {
       addToast('Sign in to save SIWES logbook entries.', 'warning');
       return;
     }
@@ -672,7 +671,7 @@ export default function SiwesPage() {
   };
 
   const shareSiwesToCommunity = async (companyName: string) => {
-    if (!firebaseUser || !profile || !isEmailVerified) {
+    if (!firebaseUser || !profile) {
       addToast('Sign in with your completed profile to post to Community.', 'warning');
       return;
     }

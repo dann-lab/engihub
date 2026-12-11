@@ -10,6 +10,7 @@ import { QRScanner } from '../components/community/QRScanner';
 import { downloadDataUrl, generateBrandedQR } from '../lib/qrUtils';
 import { getConnectorTier, InviteReferral } from '../types';
 import { formatRelativeTime } from '../lib/moderation';
+import { registerFirestoreListener } from '../lib/sessionCleanup';
 
 export function InvitesPage() {
   const [params] = useSearchParams();
@@ -22,7 +23,7 @@ export function InvitesPage() {
   const [referrals, setReferrals] = useState<InviteReferral[]>([]);
 
   const siteBase = import.meta.env.VITE_SITE_URL || window.location.origin;
-  const inviteLink = profile ? `${siteBase}/auth?ref=${profile.username}` : '';
+  const inviteLink = profile ? `${siteBase}/signup?ref=${profile.username}` : '';
 
   useEffect(() => {
     if (!profile || !inviteLink) return;
@@ -37,12 +38,14 @@ export function InvitesPage() {
   useEffect(() => {
     if (!firebaseUser) return;
     const q = query(collection(db, 'invites'), where('inviterUid', '==', firebaseUser.uid));
-    const unsub = onSnapshot(q, (snap) => {
-      const list = snap.docs
-        .map((d) => ({ id: d.id, ...(d.data() as Omit<InviteReferral, 'id'>) }))
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-      setReferrals(list);
-    });
+    const unsub = registerFirestoreListener(
+      onSnapshot(q, (snap) => {
+        const list = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<InviteReferral, 'id'>) }))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        setReferrals(list);
+      })
+    );
     return unsub;
   }, [firebaseUser]);
 

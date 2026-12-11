@@ -41,8 +41,8 @@ import { SEED_POSTS, SEED_PROFILES } from '../data/seedData';
 import { CommunityShell } from '../components/community/CommunityShell';
 import { Avatar } from '../components/ui/Avatar';
 import { PostCard } from '../components/community/PostCard';
-import { AvatarCropModal } from '../components/community/AvatarCropModal';
-import { compressImageFile, uploadImageToStorage } from '../lib/imageUtils';
+import { ImageCropModal, CropMode } from '../components/community/ImageCropModal';
+import { uploadImageWithProgress } from '../lib/imageUtils';
 import { downloadDataUrl, generateBrandedQR } from '../lib/qrUtils';
 import { ENGINEERING_DISCIPLINES, LEVELS } from '../data/universities';
 
@@ -63,7 +63,8 @@ export function ProfilePage() {
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [profileQrUrl, setProfileQrUrl] = useState('');
   const [editOpen, setEditOpen] = useState(false);
-  const [cropSrc, setCropSrc] = useState<string | null>(null);
+  const [cropModalMode, setCropModalMode] = useState<CropMode | null>(null);
+  const [bannerFailed, setBannerFailed] = useState(false);
   const [followListType, setFollowListType] = useState<'followers' | 'following' | null>(null);
   const [followProfiles, setFollowProfiles] = useState<StudentProfile[]>([]);
 
@@ -119,6 +120,10 @@ export function ProfilePage() {
 
     void load();
   }, [username]);
+
+  useEffect(() => {
+    setBannerFailed(false);
+  }, [viewedProfile?.bannerUrl]);
 
   useEffect(() => {
     if (!firebaseUser || !viewedProfile || viewedProfile.uid.startsWith('seed_')) return;
@@ -177,36 +182,43 @@ export function ProfilePage() {
     }
   };
 
-  const handleAvatarSave = async (blob: Blob) => {
-    if (!firebaseUser) return;
-    try {
-      const url = await uploadImageToStorage(`users/${firebaseUser.uid}/avatar_${Date.now()}.jpg`, blob);
-      await updateMyProfile({ avatarUrl: url });
-      setViewedProfile((prev) => (prev ? { ...prev, avatarUrl: url } : prev));
-      setCropSrc(null);
-      toast('Profile picture updated!', 'success');
-    } catch {
-      toast('Avatar upload failed.', 'error');
+  const handleImageCropSave = async (blob: Blob, onProgress: (pct: number) => void) => {
+    if (!firebaseUser || !cropModalMode) {
+      throw new Error('Please sign in to upload photos.');
     }
-  };
+    const isCover = cropModalMode === 'cover';
+    const path = isCover
+      ? `users/${firebaseUser.uid}/cover.jpg`
+      : `users/${firebaseUser.uid}/avatar.jpg`;
 
-  const handleBannerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !firebaseUser) return;
-    try {
-      const compressed = await compressImageFile(file, 1400, 0.8);
-      const url = await uploadImageToStorage(`users/${firebaseUser.uid}/banner_${Date.now()}.jpg`, compressed);
-      await updateMyProfile({ bannerUrl: url });
-      setViewedProfile((prev) => (prev ? { ...prev, bannerUrl: url } : prev));
-      toast('Cover banner updated.', 'success');
-    } catch {
-      toast('Could not upload banner.', 'error');
+    const { url, provider } = await uploadImageWithProgress(path, blob, onProgress);
+    const cacheBustedUrl = url.includes('?') ? `${url}&v=${Date.now()}` : `${url}?v=${Date.now()}`;
+
+    if (isCover) {
+      await updateMyProfile({ bannerUrl: cacheBustedUrl });
+      setBannerFailed(false);
+      setViewedProfile((prev) => (prev ? { ...prev, bannerUrl: cacheBustedUrl } : prev));
+      toast(
+        provider === 'cloudinary'
+          ? 'Cover picture updated (via backup image host).'
+          : 'Cover picture updated!',
+        'success'
+      );
+    } else {
+      await updateMyProfile({ avatarUrl: cacheBustedUrl });
+      setViewedProfile((prev) => (prev ? { ...prev, avatarUrl: cacheBustedUrl } : prev));
+      toast(
+        provider === 'cloudinary'
+          ? 'Profile picture updated (via backup image host).'
+          : 'Profile picture updated!',
+        'success'
+      );
     }
   };
 
   const handleFollowToggle = async () => {
     if (!firebaseUser || !myProfile || !viewedProfile) {
-      navigate('/auth');
+      navigate('/login');
       return;
     }
     const next = !isFollowing;
@@ -293,20 +305,34 @@ export function ProfilePage() {
 
   return (
     <CommunityShell>
-      {/* Cover Banner */}
+      {/* Cover Banner with Default Engineering Blueprint Pattern & Broken-URL Fallback */}
       <div className="relative h-36 sm:h-44 bg-[#0D1117] blueprint-grid overflow-hidden">
-        {viewedProfile.bannerUrl && (
+        {viewedProfile.bannerUrl && !bannerFailed ? (
           <img
             src={viewedProfile.bannerUrl}
             alt="Profile cover"
+            onError={() => setBannerFailed(true)}
             className="w-full h-full object-cover"
           />
+        ) : (
+          <div
+            aria-hidden="true"
+            className="w-full h-full flex items-center justify-between px-6 opacity-35 select-none"
+          >
+            <div className="font-mono text-[10px] uppercase tracking-[0.25em] text-[#E85D04]">
+              NIGINE // {viewedProfile.universityShort || 'ENG'} · {viewedProfile.level}
+            </div>
+            <div className="w-24 h-24 rounded-full border border-dashed border-[#E85D04]/60 -mr-8" />
+          </div>
         )}
         {isOwn && (
-          <label className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-lg bg-slate-950/75 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer hover:bg-[#E85D04] transition-colors">
+          <button
+            type="button"
+            onClick={() => setCropModalMode('cover')}
+            className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-lg bg-slate-950/80 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer hover:bg-[#E85D04] transition-colors"
+          >
             <Camera className="w-3.5 h-3.5" /> Cover
-            <input type="file" accept="image/*" onChange={handleBannerUpload} className="hidden" />
-          </label>
+          </button>
         )}
       </div>
 
@@ -321,22 +347,14 @@ export function ProfilePage() {
               className="ring-4 ring-white dark:ring-[#10151D]"
             />
             {isOwn && (
-              <label
+              <button
+                type="button"
                 aria-label="Upload and crop profile picture"
+                onClick={() => setCropModalMode('avatar')}
                 className="absolute bottom-0 right-0 p-1.5 rounded-full bg-[#E85D04] text-white cursor-pointer shadow-md hover:bg-[#d15203]"
               >
                 <Camera className="w-3.5 h-3.5" />
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) setCropSrc(URL.createObjectURL(f));
-                    e.target.value = '';
-                  }}
-                />
-              </label>
+              </button>
             )}
           </div>
 
@@ -360,9 +378,8 @@ export function ProfilePage() {
                 <button
                   type="button"
                   onClick={async () => {
-                    await logout();
-                    navigate('/');
                     toast('Signed out.', 'info');
+                    await logout();
                   }}
                   aria-label="Sign out"
                   className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-rose-500"
@@ -691,9 +708,9 @@ export function ProfilePage() {
                     await deleteDoc(doc(db, 'users', firebaseUser.uid));
                     await deleteDoc(doc(db, 'profiles', firebaseUser.uid));
                     await deleteDoc(doc(db, 'usernames', viewedProfile.username));
-                    await firebaseUser.delete().catch(() => logout());
+                    await firebaseUser.delete().catch(() => {});
                     toast('Account profile and private settings deleted.', 'info');
-                    navigate('/');
+                    await logout();
                   } catch {
                     toast('Sign in again recently to confirm account deletion.', 'warning');
                   }
@@ -707,14 +724,11 @@ export function ProfilePage() {
         </div>
       )}
 
-      {cropSrc && (
-        <AvatarCropModal
-          imageSrc={cropSrc}
-          onCancel={() => {
-            URL.revokeObjectURL(cropSrc);
-            setCropSrc(null);
-          }}
-          onSave={handleAvatarSave}
+      {cropModalMode && (
+        <ImageCropModal
+          mode={cropModalMode}
+          onCancel={() => setCropModalMode(null)}
+          onSave={handleImageCropSave}
         />
       )}
     </CommunityShell>
