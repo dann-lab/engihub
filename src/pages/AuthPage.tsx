@@ -1,10 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, ArrowLeft, CheckCircle2, KeyRound, Mail, ShieldCheck } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  ExternalLink,
+  KeyRound,
+  Mail,
+  ShieldCheck,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { friendlyAuthError } from '../lib/firestoreErrors';
+import { StructuredAppError, mapAuthStepError } from '../lib/firestoreErrors';
 import { NigineLogo } from '../components/ui/NigineLogo';
 import { sanitizeReturnPath } from '../components/auth/RouteGuards';
 
@@ -46,12 +54,12 @@ export function AuthPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [authError, setAuthError] = useState<StructuredAppError | null>(null);
 
   // Forgot password state
   const [resetEmail, setResetEmail] = useState('');
   const [resetMessage, setResetMessage] = useState('');
-  const [resetError, setResetError] = useState('');
+  const [resetError, setResetError] = useState<StructuredAppError | null>(null);
   const [cooldown, setCooldown] = useState(0);
 
   useEffect(() => {
@@ -87,16 +95,30 @@ export function AuthPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
+    setAuthError(null);
     clearSessionMessage();
+
     if (!email.trim() || !password) {
-      setError('Enter your email and password.');
+      setAuthError({
+        step: 'authentication',
+        code: 'validation/missing-fields',
+        rawMessage: 'Email or password empty',
+        friendlyMessage: 'Enter your email and password.',
+        isUnknown: false,
+      });
       return;
     }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setError('Check your internet and try again.');
+      setAuthError({
+        step: 'authentication',
+        code: 'auth/network-request-failed',
+        rawMessage: 'Browser offline',
+        friendlyMessage: 'Check your internet connection and try again.',
+        isUnknown: false,
+      });
       return;
     }
+
     setBusy(true);
     try {
       if (mode === 'signup') {
@@ -107,27 +129,32 @@ export function AuthPage() {
         toast('Signed in to NIGINE.', 'success');
       }
     } catch (err: unknown) {
-      const code = (err as { code?: string })?.code;
-      setError(friendlyAuthError(code, err));
+      setAuthError(mapAuthStepError('authentication', err));
     } finally {
       setBusy(false);
     }
   };
 
   const handleGoogle = async () => {
-    setError('');
+    setAuthError(null);
     clearSessionMessage();
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setError('Check your internet and try again.');
+      setAuthError({
+        step: 'google-signin',
+        code: 'auth/network-request-failed',
+        rawMessage: 'Browser offline',
+        friendlyMessage: 'Check your internet connection and try again.',
+        isUnknown: false,
+      });
       return;
     }
+
     setBusy(true);
     try {
       await signInWithGoogle();
       toast('Signed in with Google.', 'success');
     } catch (err: unknown) {
-      const code = (err as { code?: string })?.code;
-      setError(friendlyAuthError(code, err));
+      setAuthError(mapAuthStepError('google-signin', err));
     } finally {
       setBusy(false);
     }
@@ -135,16 +162,28 @@ export function AuthPage() {
 
   const handleForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setResetError('');
+    setResetError(null);
     setResetMessage('');
 
     const trimmed = resetEmail.trim();
     if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-      setResetError('Enter a valid email address.');
+      setResetError({
+        step: 'password-reset',
+        code: 'auth/invalid-email',
+        rawMessage: 'Invalid email syntax',
+        friendlyMessage: 'Enter a valid email address.',
+        isUnknown: false,
+      });
       return;
     }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setResetError('You appear to be offline. Check your internet and try again.');
+      setResetError({
+        step: 'password-reset',
+        code: 'auth/network-request-failed',
+        rawMessage: 'Browser offline',
+        friendlyMessage: 'You appear to be offline. Check your internet and try again.',
+        isUnknown: false,
+      });
       return;
     }
     if (cooldown > 0) return;
@@ -159,23 +198,15 @@ export function AuthPage() {
       if (code === 'auth/user-not-found') {
         setResetMessage("If that email has an account, we've sent a reset link.");
         setCooldown(RESET_COOLDOWN_SECONDS);
-      } else if (code === 'auth/invalid-email') {
-        console.error('[ForgotPassword]', code, err);
-        setResetError('Enter a valid email address.');
-      } else if (code === 'auth/too-many-requests') {
-        console.error('[ForgotPassword]', code, err);
-        setResetError('Too many reset requests right now. Wait a few minutes before trying again.');
-      } else if (code === 'auth/network-request-failed') {
-        console.error('[ForgotPassword]', code, err);
-        setResetError('Check your internet and try again.');
       } else {
-        console.error('[ForgotPassword]', code || 'unknown', err);
-        setResetError('Could not send the reset link right now. Please try again.');
+        setResetError(mapAuthStepError('password-reset', err));
       }
     } finally {
       setBusy(false);
     }
   };
+
+  const currentUrl = typeof window !== 'undefined' ? window.location.href : '/login';
 
   return (
     <div className="min-h-[78vh] flex items-center justify-center px-4 py-12 blueprint-grid">
@@ -218,12 +249,15 @@ export function AuthPage() {
 
               <form onSubmit={handleForgotSubmit} className="space-y-4">
                 {resetError && (
-                  <p
+                  <div
                     role="alert"
-                    className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-400"
+                    className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-400 space-y-1"
                   >
-                    {resetError}
-                  </p>
+                    <p>{resetError.friendlyMessage}</p>
+                    {resetError.isUnknown && (
+                      <p className="font-mono text-[10px] opacity-80">Code: {resetError.code}</p>
+                    )}
+                  </div>
                 )}
 
                 {resetMessage && (
@@ -273,8 +307,8 @@ export function AuthPage() {
                 type="button"
                 onClick={() => {
                   setMode('signin');
-                  setError('');
-                  setResetError('');
+                  setAuthError(null);
+                  setResetError(null);
                   if (location.pathname === '/forgot-password') {
                     navigate('/login', { replace: true });
                   }
@@ -318,7 +352,7 @@ export function AuthPage() {
                   type="button"
                   onClick={() => {
                     setMode('signin');
-                    setError('');
+                    setAuthError(null);
                   }}
                   className={`py-2 rounded-md transition-colors ${
                     mode === 'signin'
@@ -332,7 +366,7 @@ export function AuthPage() {
                   type="button"
                   onClick={() => {
                     setMode('signup');
-                    setError('');
+                    setAuthError(null);
                   }}
                   className={`py-2 rounded-md transition-colors ${
                     mode === 'signup'
@@ -378,13 +412,27 @@ export function AuthPage() {
               </div>
 
               <form onSubmit={handleSubmit} className="space-y-4">
-                {error && (
-                  <p
+                {authError && (
+                  <div
                     role="alert"
-                    className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-400"
+                    className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-600 dark:text-rose-400 space-y-2"
                   >
-                    {error}
-                  </p>
+                    <p>{authError.friendlyMessage}</p>
+                    {authError.isUnknown && (
+                      <p className="font-mono text-[10px] opacity-80">Code: {authError.code}</p>
+                    )}
+                    {authError.needsNewTab && (
+                      <a
+                        href={currentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-md bg-rose-600 text-white px-3 py-1.5 text-[11px] font-semibold hover:bg-rose-700 transition-colors"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Open app in a new tab
+                      </a>
+                    )}
+                  </div>
                 )}
 
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -420,7 +468,7 @@ export function AuthPage() {
                         type="button"
                         onClick={() => {
                           setResetEmail(email);
-                          setResetError('');
+                          setResetError(null);
                           setResetMessage('');
                           setMode('forgot');
                         }}

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   User,
   createUserWithEmailAndPassword,
+  getRedirectResult,
   onAuthStateChanged,
   onIdTokenChanged,
   reload,
@@ -10,6 +11,7 @@ import {
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile as firebaseUpdateProfile,
 } from 'firebase/auth';
@@ -24,10 +26,23 @@ import {
   arrayUnion,
   arrayRemove,
 } from 'firebase/firestore';
-import { ADMIN_EMAIL, auth, db, googleProvider } from '../lib/firebase';
+import {
+  ADMIN_EMAIL,
+  auth,
+  db,
+  firebaseConfigSource,
+  firebasePublicConfig,
+  firestoreDatabaseId,
+  googleProvider,
+} from '../lib/firebase';
 import { EngineeringLevel, StudentProfile, UserPrivate } from '../types';
 import { NIGERIAN_INSTITUTIONS } from '../data/universities';
-import { friendlyFirestoreError } from '../lib/firestoreErrors';
+import {
+  StructuredAppError,
+  isRunningInIframe,
+  mapAuthStepError,
+  mapFirestoreStepError,
+} from '../lib/firestoreErrors';
 import {
   SESSION_EXPIRED_EVENT,
   clearAllUserClientStorage,
@@ -60,7 +75,9 @@ interface AuthContextValue {
   isEmailVerified: boolean;
   needsOnboarding: boolean;
   sessionMessage: string;
+  profileError: StructuredAppError | null;
   clearSessionMessage: () => void;
+  clearProfileError: () => void;
   signUpWithEmail: (email: string, password: string) => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
@@ -84,7 +101,14 @@ const EXPIRED_TOKEN_CODES = new Set([
   'auth/invalid-user-token',
   'auth/user-disabled',
   'auth/id-token-revoked',
-  'auth/user-not-found',
+]);
+
+const IFRAME_POPUP_ERROR_CODES = new Set([
+  'auth/popup-blocked',
+  'auth/popup-closed-by-user',
+  'auth/cancelled-popup-request',
+  'auth/web-storage-unsupported',
+  'auth/operation-not-supported-in-this-environment',
 ]);
 
 function buildDefaultPrivateDoc(user: User, onboarded: boolean): UserPrivate {
@@ -125,6 +149,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [userPrivate, setUserPrivate] = useState<UserPrivate | null>(null);
   const [profile, setProfile] = useState<StudentProfile | null>(null);
   const [sessionMessage, setSessionMessage] = useState('');
+  const [profileError, setProfileError] = useState<StructuredAppError | null>(null);
 
   const ensuredUidRef = useRef<string | null>(null);
   const loggingOutRef = useRef(false);
@@ -132,6 +157,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearSessionMessage = useCallback(() => {
     setSessionMessage('');
+  }, []);
+
+  const clearProfileError = useCallback(() => {
+    setProfileError(null);
   }, []);
 
   const stopInternalDocListeners = useCallback(() => {
@@ -148,11 +177,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   /**
    * Complete, atomic logout:
-   * 1. Unsubscribe every active Firestore listener (avoiding permission errors on sign-out)
-   * 2. Clear React user & profile state immediately (zero stale cached user data)
+   * 1. Unsubscribe every active Firestore listener (avoiding permission errors after sign-out)
+   * 2. Clear React user & profile state immediately
    * 3. Call Firebase signOut(auth)
    * 4. Wipe user-scoped localStorage, sessionStorage, and IndexedDB caches
-   * 5. Navigate to /login with { replace: true } so Back cannot reopen private pages
+   * 5. Navigate to /login with { replace: true }
    */
   const logout = useCallback(
     async (options?: { reason?: string; redirectTo?: string }) => {
@@ -166,6 +195,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setFirebaseUser(null);
         setUserPrivate(null);
         setProfile(null);
+        setProfileError(null);
         setAuthStatus('signedOut');
 
         if (options?.reason) {
@@ -177,7 +207,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         try {
           await signOut(auth);
         } catch (err) {
-          console.error('[AuthContext] Firebase signOut error:', err);
+          console.error('[Auth Step: logout]', err);
         }
 
         await clearAllUserClientStorage();
@@ -204,7 +234,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, [logout]);
 
-  // Live Firebase Auth state (single source of truth; never hydrate from localStorage)
+  // Complete any top-level Google redirect login cleanly (never treats errors as logged-out)
+  useEffect(() => {
+    if (isRunningInIframe()) return;
+    getRedirectResult(auth).catch((err) => {
+      const mapped = mapAuthStepError('google-signin', err);
+      setSessionMessage(mapped.friendlyMessage);
+    });
+  }, []);
+
+  // Live Firebase Auth state (single source of truth; errors never force signedOut unless token is invalid/revoked)
   useEffect(() => {
     let active = true;
 
@@ -218,17 +257,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setFirebaseUser(null);
         setUserPrivate(null);
         setProfile(null);
+        setProfileError(null);
         setAuthStatus('signedOut');
         return;
       }
 
-      // Verify live token is still valid (catches revoked / expired / disabled sessions on reload)
       setAuthStatus('loading');
       try {
         await user.getIdToken();
       } catch (err: unknown) {
         const code = (err as { code?: string })?.code || '';
-        console.error('[AuthContext] Session token validation failed:', code, err);
+        console.error('[Auth Step: authentication] Token check failed:', {
+          code,
+          message: err instanceof Error ? err.message : String(err),
+          projectId: firebasePublicConfig.projectId,
+          configSource: firebaseConfigSource,
+        });
         if (EXPIRED_TOKEN_CODES.has(code)) {
           await logout({
             reason: 'Your session expired. Please sign in again.',
@@ -236,13 +280,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           });
           return;
         }
+        // Transient network / non-expiry errors must NOT force the user into signedOut
       }
 
       if (!active) return;
       setFirebaseUser(user);
     });
 
-    // Also monitor ID token refreshes for mid-session expiry / revocation
     const unsubToken = onIdTokenChanged(auth, async (user) => {
       if (!active || !user || loggingOutRef.current) return;
       try {
@@ -250,7 +294,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch (err: unknown) {
         const code = (err as { code?: string })?.code || '';
         if (EXPIRED_TOKEN_CODES.has(code)) {
-          console.error('[AuthContext] ID token expired/revoked:', code, err);
+          console.error('[Auth Step: authentication] ID token expired/revoked:', code, err);
           await logout({
             reason: 'Your session expired. Please sign in again.',
             redirectTo: '/login',
@@ -266,13 +310,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [logout, stopInternalDocListeners]);
 
-  // Only read/write Firestore AFTER live Firebase authentication succeeds
+  // Separate steps after login: (1) Profile Read -> (2) Profile Create (if missing).
+  // Errors are captured in `profileError` and logged with projectId & databaseId,
+  // and `finally` ALWAYS resolves `authStatus` to 'signedIn' (never stuck loading, never logged out).
   useEffect(() => {
     if (!firebaseUser) return;
 
     let cancelled = false;
     let privLoaded = false;
     let profLoaded = false;
+    let readFailed = false;
     let latestPriv: UserPrivate | null = null;
     let latestProf: StudentProfile | null = null;
 
@@ -284,58 +331,90 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       ensuredUidRef.current = firebaseUser.uid;
 
+      // If profile-read already failed (e.g. permission-denied or database not found),
+      // keep the user signed in and surface the diagnostic error without attempting blind writes.
+      if (readFailed) {
+        if (!cancelled) setAuthStatus('signedIn');
+        return;
+      }
+
       try {
+        // Step: profile-create (private user doc)
         if (!latestPriv) {
-          const defaultPriv = buildDefaultPrivateDoc(firebaseUser, Boolean(latestProf));
-          await setDoc(doc(db, 'users', firebaseUser.uid), defaultPriv);
-          latestPriv = defaultPriv;
-          if (!cancelled) setUserPrivate(defaultPriv);
-        }
-
-        if (latestPriv.onboarded && !latestProf) {
-          const fallbackHandle = buildFallbackUsername(firebaseUser);
-          const now = new Date().toISOString();
-          const role = latestPriv.role || 'student';
-          const repairedProfile: StudentProfile = {
-            uid: firebaseUser.uid,
-            fullName: (firebaseUser.displayName || 'Engineering Student').trim().slice(0, 80),
-            username: fallbackHandle,
-            university: 'University of Lagos (UNILAG)',
-            universityShort: 'UNILAG',
-            discipline: 'General Engineering',
-            level: '200L',
-            bio: '',
-            website: '',
-            avatarUrl: firebaseUser.photoURL || '',
-            bannerUrl: '',
-            isNigerianStudent: true,
-            verifiedStudent: false,
-            starsReceived: 0,
-            referralsCount: 0,
-            followersCount: 0,
-            followingCount: 0,
-            role,
-            joinedAt: now,
-            updatedAt: now,
-          };
-
-          await runTransaction(db, async (tx) => {
-            const unameRef = doc(db, 'usernames', fallbackHandle);
-            const unameSnap = await tx.get(unameRef);
-            if (!unameSnap.exists()) {
-              tx.set(unameRef, {
-                uid: firebaseUser.uid,
-                username: fallbackHandle,
-                createdAt: now,
-              });
+          try {
+            const defaultPriv = buildDefaultPrivateDoc(firebaseUser, Boolean(latestProf));
+            await setDoc(doc(db, 'users', firebaseUser.uid), defaultPriv);
+            latestPriv = defaultPriv;
+            if (!cancelled) {
+              setUserPrivate(defaultPriv);
+              setProfileError(null);
             }
-            tx.set(doc(db, 'profiles', firebaseUser.uid), repairedProfile);
-          });
-
-          if (!cancelled) setProfile(repairedProfile);
+          } catch (createPrivErr) {
+            const mapped = mapFirestoreStepError(
+              'profile-create',
+              createPrivErr,
+              'Signed in, but could not initialize your private user record.'
+            );
+            if (!cancelled) setProfileError(mapped);
+            return;
+          }
         }
-      } catch (err) {
-        console.error('[AuthContext] Auto-create missing user docs after login failed:', err);
+
+        // Step: profile-create (repair missing profile doc if already marked onboarded)
+        if (latestPriv.onboarded && !latestProf) {
+          try {
+            const fallbackHandle = buildFallbackUsername(firebaseUser);
+            const now = new Date().toISOString();
+            const role = latestPriv.role || 'student';
+            const repairedProfile: StudentProfile = {
+              uid: firebaseUser.uid,
+              fullName: (firebaseUser.displayName || 'Engineering Student').trim().slice(0, 80),
+              username: fallbackHandle,
+              university: 'University of Lagos (UNILAG)',
+              universityShort: 'UNILAG',
+              discipline: 'General Engineering',
+              level: '200L',
+              bio: '',
+              website: '',
+              avatarUrl: firebaseUser.photoURL || '',
+              bannerUrl: '',
+              isNigerianStudent: true,
+              verifiedStudent: false,
+              starsReceived: 0,
+              referralsCount: 0,
+              followersCount: 0,
+              followingCount: 0,
+              role,
+              joinedAt: now,
+              updatedAt: now,
+            };
+
+            await runTransaction(db, async (tx) => {
+              const unameRef = doc(db, 'usernames', fallbackHandle);
+              const unameSnap = await tx.get(unameRef);
+              if (!unameSnap.exists()) {
+                tx.set(unameRef, {
+                  uid: firebaseUser.uid,
+                  username: fallbackHandle,
+                  createdAt: now,
+                });
+              }
+              tx.set(doc(db, 'profiles', firebaseUser.uid), repairedProfile);
+            });
+
+            if (!cancelled) {
+              setProfile(repairedProfile);
+              setProfileError(null);
+            }
+          } catch (repairErr) {
+            const mapped = mapFirestoreStepError(
+              'profile-create',
+              repairErr,
+              'Signed in, but could not restore your profile record.'
+            );
+            if (!cancelled) setProfileError(mapped);
+          }
+        }
       } finally {
         if (!cancelled) setAuthStatus('signedIn');
       }
@@ -347,6 +426,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
+    // Step: profile-read (private user document)
     const unsubPrivate = registerFirestoreListener(
       onSnapshot(
         doc(db, 'users', firebaseUser.uid),
@@ -359,13 +439,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         },
         (err) => {
           if (cancelled) return;
-          console.error('[AuthContext] users/{uid} listener error:', (err as { code?: string })?.code, err);
+          readFailed = true;
+          const mapped = mapFirestoreStepError(
+            'profile-read',
+            err,
+            'Signed in, but could not load your account settings.'
+          );
+          setProfileError(mapped);
           privLoaded = true;
           finishIfReady();
         }
       )
     );
 
+    // Step: profile-read (public profile document)
     const unsubProfile = registerFirestoreListener(
       onSnapshot(
         doc(db, 'profiles', firebaseUser.uid),
@@ -378,7 +465,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         },
         (err) => {
           if (cancelled) return;
-          console.error('[AuthContext] profiles/{uid} listener error:', (err as { code?: string })?.code, err);
+          readFailed = true;
+          const mapped = mapFirestoreStepError(
+            'profile-read',
+            err,
+            'Signed in, but could not load your student profile.'
+          );
+          setProfileError(mapped);
           profLoaded = true;
           finishIfReady();
         }
@@ -387,8 +480,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     docUnsubsRef.current = [unsubPrivate, unsubProfile];
 
+    // Safety guard so auth hydration never stalls indefinitely on degraded networks
+    const safetyTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setAuthStatus('signedIn');
+      }
+    }, 8000);
+
     return () => {
       cancelled = true;
+      window.clearTimeout(safetyTimer);
       unsubPrivate();
       unsubProfile();
       docUnsubsRef.current = [];
@@ -403,24 +504,65 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ((isEmailVerified && firebaseUser.email?.toLowerCase() === ADMIN_EMAIL) ||
         userPrivate?.role === 'admin')
   );
-  const needsOnboarding = Boolean(authStatus === 'signedIn' && firebaseUser && !profile);
+  // Only send to onboarding if signed in and profile read actually confirmed no profile exists
+  const needsOnboarding = Boolean(
+    authStatus === 'signedIn' && firebaseUser && !profile && !profileError
+  );
 
+  // Step: authentication (Email signup — never uses popups)
   const signUpWithEmail = useCallback(async (email: string, password: string) => {
     setSessionMessage('');
+    setProfileError(null);
     const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
     sendEmailVerification(cred.user).catch((err) => {
-      console.error('[AuthContext] Verification email warning:', (err as { code?: string })?.code, err);
+      console.error('[Auth Step: verification-email]', (err as { code?: string })?.code, err);
     });
   }, []);
 
+  // Step: authentication (Email sign-in — never uses popups)
   const signInWithEmail = useCallback(async (email: string, password: string) => {
     setSessionMessage('');
+    setProfileError(null);
     await signInWithEmailAndPassword(auth, email.trim(), password);
   }, []);
 
+  // Step: google-signin (Popup first; iframe-safe fallback with new-tab prompt; redirect only top-level)
   const signInWithGoogle = useCallback(async () => {
     setSessionMessage('');
-    await signInWithPopup(auth, googleProvider);
+    setProfileError(null);
+    const inIframe = isRunningInIframe();
+
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err: unknown) {
+      const code = String((err as { code?: string })?.code || '');
+      const msg = err instanceof Error ? err.message : String(err || '');
+      const lower = msg.toLowerCase();
+      const isIframeOrStorageIssue =
+        IFRAME_POPUP_ERROR_CODES.has(code) ||
+        lower.includes('storage') ||
+        lower.includes('iframe') ||
+        lower.includes('cross-origin') ||
+        lower.includes('missing initial state');
+
+      // Normal top-level browsing: fall back to signInWithRedirect only when popup is blocked
+      if (!inIframe && code === 'auth/popup-blocked') {
+        console.warn('[Auth Step: google-signin] Popup blocked in top-level window; switching to signInWithRedirect.');
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
+
+      // Embedded iframe (AI Studio preview): never call signInWithRedirect; tell UI to show new-tab button
+      if (inIframe && isIframeOrStorageIssue) {
+        const tagged = Object.assign(
+          err instanceof Error ? err : new Error(msg || 'Google popup blocked in preview frame'),
+          { code: code || 'auth/popup-blocked', needsNewTab: true }
+        );
+        throw tagged;
+      }
+
+      throw err;
+    }
   }, []);
 
   const resetPassword = useCallback(async (email: string) => {
@@ -452,7 +594,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!snap.exists()) return true;
       return snap.data()?.uid === auth.currentUser?.uid;
     } catch (err) {
-      console.error('[AuthContext] Username check error:', (err as { code?: string })?.code, err);
+      mapFirestoreStepError('profile-read', err, 'Could not check username availability.');
       return false;
     }
   }, []);
@@ -511,6 +653,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       updatedAt: now,
     };
 
+    // Separate step: profile-create transaction
     try {
       await runTransaction(db, async (tx) => {
         const usernameRef = doc(db, 'usernames', cleanUsername);
@@ -547,8 +690,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         tx.set(profileRef, profileDoc);
       });
+      setProfileError(null);
     } catch (err) {
-      throw new Error(friendlyFirestoreError(err, 'Could not finish onboarding. Try again.'));
+      const mapped = mapFirestoreStepError(
+        'profile-create',
+        err,
+        'Could not finish onboarding. Try again.'
+      );
+      throw new Error(mapped.friendlyMessage);
     }
 
     firebaseUpdateProfile(user, { displayName: profileDoc.fullName }).catch(() => {});
@@ -567,7 +716,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           createdAt: now,
         });
       } catch (err) {
-        console.error('[AuthContext] Verification submission warning:', err);
+        console.error('[Firestore Step: verification-create]', {
+          projectId: firebasePublicConfig.projectId,
+          databaseId: firestoreDatabaseId,
+          err,
+        });
       }
     }
 
@@ -637,12 +790,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ...(updates.avatarUrl !== undefined ? { photoURL: updates.avatarUrl } : {}),
           ...(updates.fullName !== undefined ? { displayName: updates.fullName } : {}),
         }).catch((err) => {
-          console.error('[AuthContext] Auth profile sync warning:', err);
+          console.error('[Auth Step: profile-sync]', err);
         });
       }
       setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
     } catch (err) {
-      throw new Error(friendlyFirestoreError(err, 'Could not update profile.'));
+      const mapped = mapFirestoreStepError('firestore', err, 'Could not update profile.');
+      throw new Error(mapped.friendlyMessage);
     }
   }, []);
 
@@ -712,7 +866,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         isEmailVerified,
         needsOnboarding,
         sessionMessage,
+        profileError,
         clearSessionMessage,
+        clearProfileError,
         signUpWithEmail,
         signInWithEmail,
         signInWithGoogle,

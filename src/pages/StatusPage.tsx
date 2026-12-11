@@ -16,6 +16,7 @@ import { doc, getDocFromServer } from 'firebase/firestore';
 import {
   auth,
   db,
+  firebaseConfigSource,
   firebasePublicConfig,
   firestoreDatabaseId,
   isFirebaseConfigured,
@@ -42,6 +43,12 @@ interface CheckResult {
   status: 'idle' | 'checking' | 'ok' | 'warn' | 'error';
   summary: string;
   detail: string;
+}
+
+function formatConfigSource(source: typeof firebaseConfigSource): string {
+  if (source === 'env') return 'Environment variables (VITE_FIREBASE_*)';
+  if (source === 'applet-file') return 'Applet config file (firebase-applet-config.json)';
+  return 'Not configured';
 }
 
 export function StatusPage() {
@@ -77,116 +84,145 @@ export function StatusPage() {
 
   const runDiagnostics = useCallback(async () => {
     setRunning(true);
-
-    // 1 & 2. Server Functions (/api/health) + AI key present
-    setFunctionsCheck({ status: 'checking', summary: 'Pinging /api/health...', detail: '' });
-    setAiKeyCheck({ status: 'checking', summary: 'Checking server env...', detail: '' });
-    const t0 = performance.now();
     try {
-      const health = await apiGet<HealthApiResponse>('health');
-      const ms = Math.round(performance.now() - t0);
-      setFunctionsCheck({
-        status: health.ok ? 'ok' : 'error',
-        summary: health.ok ? `Reachable (${ms} ms)` : 'Unhealthy response',
-        detail: `Runtime: ${health.runtime} · Node ${health.nodeVersion}`,
-      });
-      setAiKeyCheck({
-        status: health.aiKeyPresent ? 'ok' : 'error',
-        summary: health.aiKeyPresent ? 'Present (Yes)' : 'Missing (No)',
-        detail: health.aiKeyPresent
-          ? 'GEMINI_API_KEY is configured server-side (value never exposed).'
-          : 'Set GEMINI_API_KEY in Netlify Environment Variables (server-side, no VITE_ prefix).',
-      });
-    } catch (err) {
-      console.error('[StatusPage] /api/health error:', err);
-      setFunctionsCheck({
-        status: 'error',
-        summary: 'Unreachable',
-        detail: err instanceof Error ? err.message : 'Could not reach /api/health.',
-      });
-      setAiKeyCheck({
-        status: 'error',
-        summary: 'Unknown (functions unreachable)',
-        detail: 'Fix /api/* redirects in netlify.toml and public/_redirects first.',
-      });
-    }
+      // 1 & 2. Server Functions (/api/health) + AI key present (never exposes key value)
+      setFunctionsCheck({ status: 'checking', summary: 'Pinging /api/health...', detail: '' });
+      setAiKeyCheck({ status: 'checking', summary: 'Checking server env...', detail: '' });
+      const t0 = performance.now();
+      try {
+        const health = await apiGet<HealthApiResponse>('health');
+        const ms = Math.round(performance.now() - t0);
+        setFunctionsCheck({
+          status: health.ok ? 'ok' : 'error',
+          summary: health.ok ? `Reachable (${ms} ms)` : 'Unhealthy response',
+          detail: `Runtime: ${health.runtime} · Node ${health.nodeVersion}`,
+        });
+        setAiKeyCheck({
+          status: health.aiKeyPresent ? 'ok' : 'error',
+          summary: health.aiKeyPresent ? 'Present (Yes)' : 'Missing (No)',
+          detail: health.aiKeyPresent
+            ? 'GEMINI_API_KEY is configured server-side (value never exposed).'
+            : 'Set GEMINI_API_KEY in Netlify Environment Variables (server-side, no VITE_ prefix).',
+        });
+      } catch (err) {
+        console.error('[StatusPage] /api/health error:', err);
+        setFunctionsCheck({
+          status: 'error',
+          summary: 'Unreachable',
+          detail: err instanceof Error ? err.message : 'Could not reach /api/health.',
+        });
+        setAiKeyCheck({
+          status: 'error',
+          summary: 'Unknown (functions unreachable)',
+          detail: 'Fix /api/* redirects in netlify.toml and public/_redirects first.',
+        });
+      }
 
-    // 3. Firebase Auth connected
-    if (!isFirebaseConfigured) {
-      setAuthCheck({
-        status: 'error',
-        summary: 'Not configured',
-        detail: 'Missing VITE_FIREBASE_API_KEY or VITE_FIREBASE_PROJECT_ID.',
-      });
-    } else if (auth.currentUser) {
-      setAuthCheck({
-        status: 'ok',
-        summary: 'Connected',
-        detail: `Project: ${firebasePublicConfig.projectId} · Signed in as ${auth.currentUser.email || auth.currentUser.uid}`,
-      });
-    } else {
-      setAuthCheck({
-        status: 'warn',
-        summary: 'Initialized (no active user)',
-        detail: `Auth domain: ${firebasePublicConfig.authDomain}`,
-      });
-    }
+      // 3. Firebase Auth live response check (authStateReady + live token verification, never shows secrets)
+      setAuthCheck({ status: 'checking', summary: 'Checking Firebase Auth...', detail: '' });
+      if (!isFirebaseConfigured) {
+        setAuthCheck({
+          status: 'error',
+          summary: 'Not configured',
+          detail: 'Neither VITE_FIREBASE_* env vars nor firebase-applet-config.json provided valid config.',
+        });
+      } else {
+        const tAuth = performance.now();
+        try {
+          if (typeof auth.authStateReady === 'function') {
+            await auth.authStateReady();
+          }
+          if (auth.currentUser) {
+            await auth.currentUser.getIdToken();
+            const ms = Math.round(performance.now() - tAuth);
+            setAuthCheck({
+              status: 'ok',
+              summary: `Responding (${ms} ms)`,
+              detail: `Source: ${firebaseConfigSource} · Auth domain: ${firebasePublicConfig.authDomain} · Signed in as ${auth.currentUser.email || auth.currentUser.uid}`,
+            });
+          } else {
+            setAuthCheck({
+              status: 'warn',
+              summary: 'Initialized (no active user)',
+              detail: `Source: ${firebaseConfigSource} · Auth domain: ${firebasePublicConfig.authDomain}`,
+            });
+          }
+        } catch (err) {
+          const code = (err as { code?: string })?.code || 'auth/unknown';
+          console.error('[StatusPage] Auth check error:', code, err);
+          setAuthCheck({
+            status: 'error',
+            summary: `Failed (${code})`,
+            detail: err instanceof Error ? err.message : 'Firebase Auth did not respond cleanly.',
+          });
+        }
+      }
 
-    // 4. Firestore reachable (live server round-trip on own user doc)
-    setFirestoreCheck({ status: 'checking', summary: 'Querying Firestore...', detail: '' });
-    const tFs = performance.now();
-    try {
-      const uid = auth.currentUser?.uid;
-      if (!uid) throw new Error('Sign in required to run live Firestore check.');
-      const snap = await getDocFromServer(doc(db, 'users', uid));
-      const ms = Math.round(performance.now() - tFs);
-      setFirestoreCheck({
-        status: 'ok',
-        summary: `Reachable (${ms} ms)`,
-        detail: `Database ID: ${firestoreDatabaseId} · Private user doc ${snap.exists() ? 'found' : 'not created yet'}.`,
-      });
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      console.error('[StatusPage] Firestore check error:', code, err);
-      setFirestoreCheck({
-        status: 'error',
-        summary: code ? `Error (${code})` : 'Unreachable',
-        detail: err instanceof Error ? err.message : 'Could not reach Firestore.',
-      });
-    }
+      // 4. Firestore live server round-trip
+      setFirestoreCheck({ status: 'checking', summary: 'Querying Firestore...', detail: '' });
+      const tFs = performance.now();
+      try {
+        const uid = auth.currentUser?.uid;
+        if (!uid) throw new Error('Sign in required to run live Firestore check.');
+        const snap = await getDocFromServer(doc(db, 'users', uid));
+        const ms = Math.round(performance.now() - tFs);
+        setFirestoreCheck({
+          status: 'ok',
+          summary: `Responding (${ms} ms)`,
+          detail: `Project: ${firebasePublicConfig.projectId} · Database ID: ${firestoreDatabaseId} · User doc ${snap.exists() ? 'found' : 'not created yet'}.`,
+        });
+      } catch (err) {
+        const code = (err as { code?: string })?.code || '';
+        console.error('[StatusPage] Firestore check error:', {
+          code,
+          projectId: firebasePublicConfig.projectId,
+          databaseId: firestoreDatabaseId,
+          configSource: firebaseConfigSource,
+          err,
+        });
+        setFirestoreCheck({
+          status: 'error',
+          summary: code ? `Error (${code})` : 'Unreachable',
+          detail: `Project: ${firebasePublicConfig.projectId} · Database: ${firestoreDatabaseId} · ${
+            err instanceof Error ? err.message : 'Could not reach Firestore.'
+          }`,
+        });
+      }
 
-    // 5. Firebase Storage live upload + delete test + Cloudinary fallback status
-    setStorageCheck({
-      status: 'checking',
-      summary: 'Running upload + delete test...',
-      detail: `Bucket: ${storageBucketName || '(not set)'}`,
-    });
-    const cloudReady = isCloudinaryConfigured();
-    const probe = await runStorageDiagnosticsUploadTest();
-    if (probe.ok) {
+      // 5. Firebase Storage live upload + delete test + Cloudinary fallback status
       setStorageCheck({
-        status: 'ok',
-        summary: `Upload & delete passed (${probe.latencyMs} ms)`,
-        detail: `Bucket: ${probe.bucket} · Test JPEG uploaded to users/{uid}/_status_probe.jpg and deleted cleanly.${
-          cloudReady ? ' · Cloudinary fallback also configured.' : ''
-        }`,
+        status: 'checking',
+        summary: 'Running upload + delete test...',
+        detail: `Bucket: ${storageBucketName || '(not set)'}`,
       });
-    } else {
-      setStorageCheck({
-        status: cloudReady ? 'warn' : 'error',
-        summary: probe.errorCode ? `Failed (${probe.errorCode})` : 'Upload test failed',
-        detail: `Bucket: ${probe.bucket} · ${probe.friendlyMessage || probe.errorMessage || 'Unknown error'}${
-          probe.errorMessage ? ` [Raw: ${probe.errorMessage}]` : ''
-        }${
-          cloudReady
-            ? ' · Cloudinary unsigned fallback is configured and will handle user uploads automatically.'
-            : ' · Publish storage.rules, apply cors.json, or set Cloudinary fallback env vars.'
-        }`,
-      });
-    }
+      const cloudReady = isCloudinaryConfigured();
+      const probe = await runStorageDiagnosticsUploadTest();
+      if (probe.ok) {
+        setStorageCheck({
+          status: 'ok',
+          summary: `Upload & delete passed (${probe.latencyMs} ms)`,
+          detail: `Bucket: ${probe.bucket} · Test JPEG uploaded to users/{uid}/_status_probe.jpg and deleted cleanly.${
+            cloudReady ? ' · Cloudinary fallback also configured.' : ''
+          }`,
+        });
+      } else {
+        setStorageCheck({
+          status: cloudReady ? 'warn' : 'error',
+          summary: probe.errorCode ? `Failed (${probe.errorCode})` : 'Upload test failed',
+          detail: `Bucket: ${probe.bucket} · ${probe.friendlyMessage || probe.errorMessage || 'Unknown error'}${
+            probe.errorMessage ? ` [Raw: ${probe.errorMessage}]` : ''
+          }${
+            cloudReady
+              ? ' · Cloudinary unsigned fallback is configured and will handle user uploads automatically.'
+              : ' · Publish storage.rules, apply cors.json, or set Cloudinary fallback env vars.'
+          }`,
+        });
+      }
 
-    setLastChecked(new Date().toLocaleTimeString());
-    setRunning(false);
+      setLastChecked(new Date().toLocaleTimeString());
+    } finally {
+      setRunning(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -224,11 +260,11 @@ export function StatusPage() {
   }
 
   const cards = [
-    { label: 'Server Functions (/api/health)', icon: Server, check: functionsCheck },
-    { label: 'Server AI Key (GEMINI_API_KEY)', icon: KeyRound, check: aiKeyCheck },
     { label: 'Firebase Auth', icon: UserCheck, check: authCheck },
     { label: 'Firestore Reachable', icon: Database, check: firestoreCheck },
     { label: 'Firebase Storage (Live Upload + Delete)', icon: HardDrive, check: storageCheck },
+    { label: 'Server Functions (/api/health)', icon: Server, check: functionsCheck },
+    { label: 'Server AI Key (GEMINI_API_KEY)', icon: KeyRound, check: aiKeyCheck },
   ];
 
   return (
@@ -242,7 +278,7 @@ export function StatusPage() {
             Platform Health &amp; Deployment Status
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Admin-only live verification of Netlify Functions, Firebase services, Storage bucket upload/delete, and active database ID.
+            Admin-only live verification of active Firebase config source, Auth, Firestore, Storage, and server Functions. No secret values are ever displayed.
           </p>
         </div>
 
@@ -265,8 +301,32 @@ export function StatusPage() {
         </div>
       </div>
 
-      {/* Active Config Summary */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+      {/* Active Config Summary (non-secret public identifiers only) */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+        <div>
+          <span className="font-mono uppercase text-[10px] text-slate-500 block">
+            Active Config Source
+          </span>
+          <span className="font-mono font-bold text-[#E85D04] break-words">
+            {formatConfigSource(firebaseConfigSource)}
+          </span>
+        </div>
+        <div>
+          <span className="font-mono uppercase text-[10px] text-slate-500 block">
+            Firebase Project ID
+          </span>
+          <span className="font-mono font-bold text-slate-950 dark:text-white break-all">
+            {firebasePublicConfig.projectId || 'Not set'}
+          </span>
+        </div>
+        <div>
+          <span className="font-mono uppercase text-[10px] text-slate-500 block">
+            Auth Domain
+          </span>
+          <span className="font-mono font-bold text-slate-950 dark:text-white break-all">
+            {firebasePublicConfig.authDomain || 'Not set'}
+          </span>
+        </div>
         <div>
           <span className="font-mono uppercase text-[10px] text-slate-500 block">
             Firestore Database ID
@@ -281,14 +341,6 @@ export function StatusPage() {
           </span>
           <span className="font-mono font-bold text-slate-950 dark:text-white break-all">
             {storageBucketName || 'Not set'}
-          </span>
-        </div>
-        <div>
-          <span className="font-mono uppercase text-[10px] text-slate-500 block">
-            Firebase Project ID
-          </span>
-          <span className="font-mono font-bold text-slate-950 dark:text-white break-all">
-            {firebasePublicConfig.projectId || 'Not set'}
           </span>
         </div>
         <div>

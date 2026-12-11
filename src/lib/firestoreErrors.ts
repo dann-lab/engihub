@@ -1,4 +1,9 @@
-import { auth } from './firebase';
+import {
+  auth,
+  firebaseConfigSource,
+  firebasePublicConfig,
+  firestoreDatabaseId,
+} from './firebase';
 
 export enum OperationType {
   CREATE = 'create',
@@ -26,6 +31,32 @@ export interface FirestoreErrorInfo {
   };
 }
 
+export type AuthFlowStep =
+  | 'authentication'
+  | 'google-signin'
+  | 'password-reset'
+  | 'profile-read'
+  | 'profile-create'
+  | 'firestore';
+
+export interface StructuredAppError {
+  step: AuthFlowStep;
+  code: string;
+  rawMessage: string;
+  friendlyMessage: string;
+  isUnknown: boolean;
+  needsNewTab?: boolean;
+}
+
+export function isRunningInIframe(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
@@ -48,67 +79,321 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
+  console.error('[Firestore Error]', {
+    projectId: firebasePublicConfig.projectId,
+    databaseId: firestoreDatabaseId,
+    configSource: firebaseConfigSource,
+    ...errInfo,
+  });
   throw new Error(JSON.stringify(errInfo));
 }
 
-export function friendlyAuthError(code?: string, rawError?: unknown): string {
-  if (code || rawError) {
-    console.error('[Firebase Auth error]', code || 'unknown', rawError || '');
+/**
+ * Classifies Firebase Auth errors with step-scoped console.error logging,
+ * specific friendly messages, iframe/popup detection, and unknown-code flagging.
+ */
+export function mapAuthStepError(
+  step: 'authentication' | 'google-signin' | 'password-reset',
+  rawError: unknown
+): StructuredAppError {
+  const errObj = (rawError || {}) as {
+    code?: string;
+    message?: string;
+    needsNewTab?: boolean;
+  };
+  const code = String(errObj.code || 'auth/unknown');
+  const rawMessage =
+    errObj.message || (rawError instanceof Error ? rawError.message : String(rawError || ''));
+  const lower = rawMessage.toLowerCase();
+  const inIframe = isRunningInIframe();
+
+  console.error(`[Auth Step: ${step}]`, {
+    code,
+    message: rawMessage,
+    configSource: firebaseConfigSource,
+    projectId: firebasePublicConfig.projectId,
+    authDomain: firebasePublicConfig.authDomain,
+    inIframe,
+    error: rawError,
+  });
+
+  if (errObj.needsNewTab) {
+    return {
+      step,
+      code,
+      rawMessage,
+      friendlyMessage:
+        'Google sign-in popup was blocked inside the embedded preview. Open the app in a new tab to sign in with Google, or use email and password below.',
+      isUnknown: false,
+      needsNewTab: true,
+    };
   }
+
   switch (code) {
     case 'auth/email-already-in-use':
-      return 'An account with this email already exists. Try signing in instead.';
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage: 'An account with this email already exists. Try signing in instead.',
+        isUnknown: false,
+      };
     case 'auth/invalid-email':
-      return 'Enter a valid email address.';
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage: 'Enter a valid email address.',
+        isUnknown: false,
+      };
     case 'auth/weak-password':
-      return 'Choose a password with at least 6 characters.';
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage: 'Choose a password with at least 6 characters.',
+        isUnknown: false,
+      };
     case 'auth/user-not-found':
     case 'auth/wrong-password':
     case 'auth/invalid-credential':
-      return 'Wrong email or password.';
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage: 'Wrong email or password.',
+        isUnknown: false,
+      };
     case 'auth/too-many-requests':
-      return 'Too many attempts right now. Wait a few minutes and try again.';
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage: 'Too many attempts right now. Wait a few minutes and try again.',
+        isUnknown: false,
+      };
     case 'auth/popup-closed-by-user':
-      return 'Sign-in window was closed before completing.';
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage: inIframe
+          ? 'Google sign-in window closed before finishing. Open the app in a new tab for reliable Google sign-in, or sign in with email.'
+          : 'Sign-in window was closed before completing. Please try again.',
+        isUnknown: false,
+        needsNewTab: inIframe,
+      };
     case 'auth/popup-blocked':
-      return 'Your browser blocked the sign-in popup. Allow popups or sign in with email.';
+    case 'auth/cancelled-popup-request':
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage: inIframe
+          ? 'The browser blocked the Google sign-in popup inside this preview frame. Open the app in a new tab to continue with Google, or sign in with email.'
+          : 'Your browser blocked the sign-in popup. Allow popups for this site or sign in with email.',
+        isUnknown: false,
+        needsNewTab: inIframe,
+      };
+    case 'auth/web-storage-unsupported':
+    case 'auth/operation-not-supported-in-this-environment':
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage:
+          'This embedded frame restricts browser storage needed for Google sign-in. Open the app in a new tab or use email and password.',
+        isUnknown: false,
+        needsNewTab: true,
+      };
     case 'auth/unauthorized-domain':
-      return 'This domain is not authorized in Firebase Auth yet. Add it under Firebase Console > Authentication > Settings > Authorized domains.';
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage:
+          'This domain is not authorized in Firebase Auth yet. Add it under Firebase Console > Authentication > Settings > Authorized domains.',
+        isUnknown: false,
+      };
+    case 'auth/invalid-api-key':
+    case 'auth/api-key-not-valid':
+    case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
+    case 'auth/app-not-authorized':
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage:
+          'Firebase configuration is invalid or missing. Check VITE_FIREBASE_* env vars or firebase-applet-config.json.',
+        isUnknown: false,
+      };
+    case 'auth/operation-not-allowed':
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage:
+          'This sign-in method is not enabled in Firebase Console yet. Enable Email/Password and Google under Authentication > Sign-in method.',
+        isUnknown: false,
+      };
     case 'auth/network-request-failed':
-      return 'Check your internet and try again.';
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage: 'Check your internet connection and try again.',
+        isUnknown: false,
+      };
     case 'auth/user-disabled':
-      return 'This account has been disabled. Contact support.';
-    default:
-      return 'Something went wrong while signing in. Please try again.';
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage: 'This account has been disabled. Contact support.',
+        isUnknown: false,
+      };
+    default: {
+      const iframeStorageIssue =
+        step === 'google-signin' &&
+        (inIframe ||
+          lower.includes('storage') ||
+          lower.includes('iframe') ||
+          lower.includes('cross-origin') ||
+          lower.includes('missing initial state'));
+
+      if (iframeStorageIssue) {
+        return {
+          step,
+          code,
+          rawMessage,
+          friendlyMessage:
+            'Google sign-in could not complete inside the embedded preview. Open the app in a new tab to sign in with Google, or use email and password.',
+          isUnknown: true,
+          needsNewTab: true,
+        };
+      }
+
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage: 'Something went wrong while signing in. Please try again.',
+        isUnknown: true,
+      };
+    }
   }
+}
+
+/**
+ * Classifies Firestore errors after login (profile-read / profile-create / general writes),
+ * explicitly flagging permission-denied and database-not-found with active project & database IDs.
+ */
+export function mapFirestoreStepError(
+  step: 'profile-read' | 'profile-create' | 'firestore',
+  err: unknown,
+  fallback = 'Could not access your account data right now. Check your internet and try again.'
+): StructuredAppError {
+  const code = String((err as { code?: string })?.code || 'firestore/unknown');
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+  const lower = rawMessage.toLowerCase();
+
+  console.error(`[Firestore Step: ${step}]`, {
+    code,
+    message: rawMessage,
+    projectId: firebasePublicConfig.projectId || '(unset)',
+    databaseId: firestoreDatabaseId,
+    configSource: firebaseConfigSource,
+    error: err,
+  });
+
+  if (/username.*taken/i.test(rawMessage)) {
+    return {
+      step,
+      code: 'username-taken',
+      rawMessage,
+      friendlyMessage: 'That username is taken. Try another one.',
+      isUnknown: false,
+    };
+  }
+
+  if (code === 'permission-denied' || lower.includes('missing or insufficient permissions')) {
+    return {
+      step,
+      code: 'permission-denied',
+      rawMessage,
+      friendlyMessage: `Firestore permission denied during ${step.replace('-', ' ')} (project: ${
+        firebasePublicConfig.projectId || 'unset'
+      }, database: ${firestoreDatabaseId}). Check that Firestore rules are published for this database.`,
+      isUnknown: false,
+    };
+  }
+
+  if (
+    code === 'not-found' ||
+    lower.includes('database') && lower.includes('not found') ||
+    lower.includes('does not exist')
+  ) {
+    return {
+      step,
+      code: 'not-found',
+      rawMessage,
+      friendlyMessage: `Firestore database "${firestoreDatabaseId}" was not found in project "${
+        firebasePublicConfig.projectId || 'unset'
+      }". Check VITE_FIREBASE_DATABASE_ID or firebase-applet-config.json.`,
+      isUnknown: false,
+    };
+  }
+
+  if (code === 'unavailable' || lower.includes('offline') || lower.includes('network')) {
+    return {
+      step,
+      code: 'unavailable',
+      rawMessage,
+      friendlyMessage: 'Check your internet connection and try again.',
+      isUnknown: false,
+    };
+  }
+
+  if (code === 'already-exists') {
+    return {
+      step,
+      code,
+      rawMessage,
+      friendlyMessage: 'That record already exists. Try a different username.',
+      isUnknown: false,
+    };
+  }
+
+  if (code === 'resource-exhausted') {
+    return {
+      step,
+      code,
+      rawMessage,
+      friendlyMessage: 'Database is temporarily busy. Please try again in a moment.',
+      isUnknown: false,
+    };
+  }
+
+  return {
+    step,
+    code,
+    rawMessage,
+    friendlyMessage: fallback,
+    isUnknown: true,
+  };
+}
+
+export function friendlyAuthError(code?: string, rawError?: unknown): string {
+  const errObj =
+    rawError && typeof rawError === 'object'
+      ? rawError
+      : { code: code || 'auth/unknown', message: '' };
+  return mapAuthStepError('authentication', errObj).friendlyMessage;
 }
 
 export function friendlyFirestoreError(
   err: unknown,
   fallback = 'Could not save right now. Check your internet and try again.'
 ): string {
-  const code = (err as { code?: string })?.code || '';
-  const msg = err instanceof Error ? err.message : String(err || '');
-  console.error('[Firestore error]', code || 'unknown', err);
-
-  if (/username.*taken/i.test(msg)) {
-    return 'That username is taken. Try another one.';
-  }
-  if (code === 'permission-denied' || /missing or insufficient permissions/i.test(msg)) {
-    return 'Permission denied while accessing your account data. Please sign out and sign in again, or check Firebase rules.';
-  }
-  if (code === 'unavailable' || /offline|network/i.test(msg)) {
-    return 'Check your internet and try again.';
-  }
-  if (code === 'already-exists') {
-    return 'That record already exists. Try a different username.';
-  }
-  if (code === 'not-found') {
-    return 'The requested record was not found. Refresh and try again.';
-  }
-  if (code === 'resource-exhausted') {
-    return 'Service is temporarily busy. Please try again in a moment.';
-  }
-  return fallback;
+  return mapFirestoreStepError('firestore', err, fallback).friendlyMessage;
 }

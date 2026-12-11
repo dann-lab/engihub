@@ -3,7 +3,7 @@ import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import {
   OwnProfileRedirect,
   PublicOnlyAuthRoute,
@@ -55,6 +55,33 @@ function PageLoader() {
   );
 }
 
+function ProfileErrorBanner() {
+  const { profileError, clearProfileError } = useAuth();
+  if (!profileError) return null;
+  return (
+    <div
+      role="alert"
+      className="border-b border-rose-500/30 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-700 dark:text-rose-300"
+    >
+      <div className="max-w-7xl mx-auto flex items-start justify-between gap-3">
+        <div className="space-y-0.5">
+          <p className="font-medium">{profileError.friendlyMessage}</p>
+          <p className="font-mono text-[10px] opacity-80">
+            Step: {profileError.step} · Code: {profileError.code}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={clearProfileError}
+          className="shrink-0 font-semibold underline hover:no-underline"
+        >
+          Dismiss
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function AnimatedRoutes() {
   const location = useLocation();
   const hideFooter =
@@ -65,6 +92,7 @@ function AnimatedRoutes() {
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F6F2] text-[#0D1117] dark:bg-[#0D1117] dark:text-[#F7F6F2] transition-colors duration-200">
       <Navbar />
+      <ProfileErrorBanner />
       <div className="flex-1">
         <AnimatePresence mode="wait">
           <motion.div

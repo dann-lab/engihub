@@ -1,64 +1,175 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
+import { initializeApp, getApps, getApp, type FirebaseOptions } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
-const env = import.meta.env;
+export type FirebaseConfigSource = 'env' | 'applet-file' | 'none';
+
+interface RawAppletConfig {
+  apiKey?: string;
+  authDomain?: string;
+  projectId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId?: string;
+  firestoreDatabaseId?: string;
+}
+
+export interface LoadedFirebaseConfig {
+  config: FirebaseOptions;
+  databaseId: string;
+  storageBucket: string;
+  source: FirebaseConfigSource;
+  isConfigured: boolean;
+}
 
 /**
- * Normalize VITE_FIREBASE_STORAGE_BUCKET so both `.firebasestorage.app` and `.appspot.com`
- * work cleanly even if pasted with a `gs://` prefix or trailing slash. Never hardcodes a bucket.
+ * Optional eager glob import of firebase-applet-config.json.
+ * Never crashes at build or runtime if the file is absent (e.g. clean Netlify deploys)
+ * and automatically provides the AI Studio preview config when VITE_FIREBASE_* vars are unset.
+ */
+const appletConfigModules = import.meta.glob('../../firebase-applet-config.json', {
+  eager: true,
+}) as Record<string, { default?: RawAppletConfig } | RawAppletConfig>;
+
+function readAppletConfigFile(): RawAppletConfig {
+  try {
+    const entries = Object.values(appletConfigModules);
+    if (entries.length === 0) return {};
+    const mod = entries[0];
+    const data = (mod && 'default' in mod ? mod.default : mod) as RawAppletConfig | undefined;
+    return data && typeof data === 'object' ? data : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Normalize storage bucket strings so both `.firebasestorage.app` and `.appspot.com`
+ * work cleanly even if pasted with a `gs://` prefix or trailing slash.
  */
 function normalizeStorageBucket(raw?: string): string {
-  const cleaned = (raw || '')
+  return (raw || '')
     .trim()
     .replace(/^gs:\/\//i, '')
     .replace(/^https?:\/\/storage\.googleapis\.com\//i, '')
     .replace(/\/+$/, '');
-  return cleaned;
 }
 
-export const storageBucketName = normalizeStorageBucket(env.VITE_FIREBASE_STORAGE_BUCKET);
+function cleanStr(value?: string): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
 
-const firebaseConfig = {
-  apiKey: (env.VITE_FIREBASE_API_KEY || '').trim(),
-  authDomain: (env.VITE_FIREBASE_AUTH_DOMAIN || '').trim(),
-  projectId: (env.VITE_FIREBASE_PROJECT_ID || '').trim(),
-  storageBucket: storageBucketName,
-  messagingSenderId: (env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim(),
-  appId: (env.VITE_FIREBASE_APP_ID || '').trim(),
-};
+/**
+ * Single authoritative Firebase configuration loader used by Auth, Firestore, and Storage.
+ * Priority:
+ *  1. VITE_FIREBASE_* environment variables (Netlify / custom local .env)
+ *  2. firebase-applet-config.json fallback (AI Studio preview / local workspace)
+ * Database ID:
+ *  - Uses VITE_FIREBASE_DATABASE_ID if set
+ *  - Otherwise firestoreDatabaseId from firebase-applet-config.json (when using applet config or same project)
+ *  - Otherwise "(default)"
+ */
+export function loadFirebaseConfig(): LoadedFirebaseConfig {
+  const env = import.meta.env;
+  const applet = readAppletConfigFile();
 
-const rawDatabaseId = (env.VITE_FIREBASE_DATABASE_ID || '').trim();
-export const firestoreDatabaseId =
-  rawDatabaseId && rawDatabaseId !== '(default)' ? rawDatabaseId : '(default)';
+  const envApiKey = cleanStr(env.VITE_FIREBASE_API_KEY);
+  const envAuthDomain = cleanStr(env.VITE_FIREBASE_AUTH_DOMAIN);
+  const envProjectId = cleanStr(env.VITE_FIREBASE_PROJECT_ID);
+  const envStorageBucket = normalizeStorageBucket(env.VITE_FIREBASE_STORAGE_BUCKET);
+  const envMessagingSenderId = cleanStr(env.VITE_FIREBASE_MESSAGING_SENDER_ID);
+  const envAppId = cleanStr(env.VITE_FIREBASE_APP_ID);
+  const envDatabaseId = cleanStr(env.VITE_FIREBASE_DATABASE_ID);
 
-export const isFirebaseConfigured = Boolean(firebaseConfig.apiKey && firebaseConfig.projectId);
+  const hasEnvConfig = Boolean(envApiKey && envProjectId);
+
+  const appletApiKey = cleanStr(applet.apiKey);
+  const appletAuthDomain = cleanStr(applet.authDomain);
+  const appletProjectId = cleanStr(applet.projectId);
+  const appletStorageBucket = normalizeStorageBucket(applet.storageBucket);
+  const appletMessagingSenderId = cleanStr(applet.messagingSenderId);
+  const appletAppId = cleanStr(applet.appId);
+  const appletDatabaseId = cleanStr(applet.firestoreDatabaseId);
+
+  const hasAppletConfig = Boolean(appletApiKey && appletProjectId);
+
+  if (hasEnvConfig) {
+    const sameProjectAsApplet = Boolean(appletProjectId && envProjectId === appletProjectId);
+    const resolvedDb =
+      envDatabaseId ||
+      (sameProjectAsApplet && appletDatabaseId ? appletDatabaseId : '') ||
+      '(default)';
+
+    return {
+      config: {
+        apiKey: envApiKey,
+        authDomain: envAuthDomain || `${envProjectId}.firebaseapp.com`,
+        projectId: envProjectId,
+        storageBucket: envStorageBucket,
+        messagingSenderId: envMessagingSenderId,
+        appId: envAppId,
+      },
+      databaseId: resolvedDb === '(default)' ? '(default)' : resolvedDb,
+      storageBucket: envStorageBucket,
+      source: 'env',
+      isConfigured: true,
+    };
+  }
+
+  if (hasAppletConfig) {
+    const resolvedDb = envDatabaseId || appletDatabaseId || '(default)';
+    return {
+      config: {
+        apiKey: appletApiKey,
+        authDomain: appletAuthDomain || `${appletProjectId}.firebaseapp.com`,
+        projectId: appletProjectId,
+        storageBucket: appletStorageBucket,
+        messagingSenderId: appletMessagingSenderId,
+        appId: appletAppId,
+      },
+      databaseId: resolvedDb === '(default)' ? '(default)' : resolvedDb,
+      storageBucket: appletStorageBucket,
+      source: 'applet-file',
+      isConfigured: true,
+    };
+  }
+
+  return {
+    config: {
+      apiKey: 'unconfigured',
+      authDomain: 'unconfigured.firebaseapp.com',
+      projectId: 'unconfigured',
+    },
+    databaseId: '(default)',
+    storageBucket: '',
+    source: 'none',
+    isConfigured: false,
+  };
+}
+
+const loaded = loadFirebaseConfig();
+
+export const firebaseConfigSource: FirebaseConfigSource = loaded.source;
+export const storageBucketName = loaded.storageBucket;
+export const firestoreDatabaseId = loaded.databaseId;
+export const isFirebaseConfigured = loaded.isConfigured;
 
 export const firebasePublicConfig = {
-  projectId: firebaseConfig.projectId,
-  authDomain: firebaseConfig.authDomain,
-  storageBucket: storageBucketName,
-  databaseId: firestoreDatabaseId,
+  source: loaded.source,
+  projectId: cleanStr(loaded.config.projectId),
+  authDomain: cleanStr(loaded.config.authDomain),
+  storageBucket: loaded.storageBucket,
+  databaseId: loaded.databaseId,
 };
 
 if (!isFirebaseConfigured) {
   console.error(
-    'Firebase is not configured. Set VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, VITE_FIREBASE_STORAGE_BUCKET, VITE_FIREBASE_MESSAGING_SENDER_ID, and VITE_FIREBASE_APP_ID.'
+    '[Firebase Config] No Firebase configuration found. Provide VITE_FIREBASE_* environment variables (Netlify) or firebase-applet-config.json (AI Studio preview).'
   );
 }
 
-export const app = getApps().length
-  ? getApp()
-  : initializeApp(
-      isFirebaseConfigured
-        ? firebaseConfig
-        : {
-            apiKey: 'unconfigured',
-            authDomain: 'unconfigured.firebaseapp.com',
-            projectId: 'unconfigured',
-          }
-    );
+export const app = getApps().length ? getApp() : initializeApp(loaded.config);
 
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
@@ -69,7 +180,7 @@ export const db =
     ? getFirestore(app, firestoreDatabaseId)
     : getFirestore(app);
 
-// Explicitly bind to gs://<VITE_FIREBASE_STORAGE_BUCKET> when provided (supports .firebasestorage.app and .appspot.com)
+// Explicitly bind to gs://<bucket> when configured (supports .firebasestorage.app and .appspot.com)
 export const storage = storageBucketName
   ? getStorage(app, `gs://${storageBucketName}`)
   : getStorage(app);
@@ -81,8 +192,22 @@ async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Firestore appears offline. Verify your VITE_FIREBASE_* environment variables.');
+    const code = (error as { code?: string })?.code || '';
+    const msg = error instanceof Error ? error.message : String(error || '');
+    if (msg.includes('the client is offline')) {
+      console.error('[Firebase] Firestore appears offline.', {
+        configSource: firebaseConfigSource,
+        projectId: firebasePublicConfig.projectId,
+        databaseId: firestoreDatabaseId,
+      });
+    } else if (code === 'not-found' || /database .* not found/i.test(msg)) {
+      console.error('[Firebase] Firestore database not found.', {
+        configSource: firebaseConfigSource,
+        projectId: firebasePublicConfig.projectId,
+        databaseId: firestoreDatabaseId,
+        code,
+        message: msg,
+      });
     }
   }
 }
