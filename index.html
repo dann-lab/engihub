@@ -2,22 +2,65 @@
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-    <title>EngiHub | Nigerian Engineering Workspace</title>
-    <meta name="description" content="A rigorous engineering workspace and community problem lab for Nigerian university students." />
-    <meta property="og:title" content="EngiHub | Nigerian Engineering Workspace" />
-    <meta property="og:description" content="A rigorous engineering workspace and community problem lab for Nigerian university students." />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NIGINE — Engineering Student Network &amp; Resource Hub in Nigeria</title>
+    <meta
+      name="description"
+      content="NIGINE connects engineering students across Nigerian universities and polytechnics with past questions, engineering calculators, campus events, and a dedicated student community."
+    />
+    <meta name="theme-color" content="#0D1117" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#F7F6F2" media="(prefers-color-scheme: light)" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="NIGINE" />
+
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+
     <meta property="og:type" content="website" />
-    <meta name="theme-color" content="#1B4332" />
-    <link rel="manifest" href="/manifest.json" />
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,400&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <meta property="og:site_name" content="NIGINE" />
+    <meta property="og:title" content="NIGINE — Engineering Student Network &amp; Resource Hub in Nigeria" />
+    <meta
+      property="og:description"
+      content="Study guides, engineering calculators, campus events, and a dedicated social community built for engineering students across Nigeria."
+    />
+    <meta property="og:image" content="/pwa-512x512.png" />
+
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="NIGINE — Engineering Student Network in Nigeria" />
+    <meta
+      name="twitter:description"
+      content="Built for Nigerian engineering students: past questions, practical calculators, campus buildathons, and a live student network."
+    />
+    <meta name="twitter:image" content="/pwa-512x512.png" />
+
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css"
+      crossorigin="anonymous"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,600;12..96,700;12..96,800&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "NIGINE",
+        "applicationCategory": "EducationalApplication",
+        "operatingSystem": "Web",
+        "description": "Engineering student network, study archive, practical calculators, and campus events platform for Nigeria."
+      }
+    </script>
   </head>
-  <body class="bg-[#0B1612] text-[#F6F3EE] antialiased min-h-screen selection:bg-[#E0A844]/30 selection:text-[#F6F3EE] font-sans">
+  <body class="bg-[#F7F6F2] text-[#0D1117] dark:bg-[#0D1117] dark:text-[#F7F6F2] antialiased min-h-screen selection:bg-[#E85D04]/25 selection:text-inherit">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

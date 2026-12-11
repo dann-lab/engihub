@@ -1,0 +1,722 @@
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import {
+  Award,
+  BadgeCheck,
+  Calendar,
+  Camera,
+  Download,
+  Edit3,
+  Globe,
+  LogOut,
+  QrCode,
+  ShieldCheck,
+  Star,
+  X,
+} from 'lucide-react';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  query,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { db } from '../lib/firebase';
+import { useAuth } from '../context/AuthContext';
+import { useToast } from '../context/ToastContext';
+import {
+  CommunityPost,
+  EngineeringLevel,
+  getConnectorTier,
+  getReputationTier,
+  StudentProfile,
+} from '../types';
+import { SEED_POSTS, SEED_PROFILES } from '../data/seedData';
+import { CommunityShell } from '../components/community/CommunityShell';
+import { Avatar } from '../components/ui/Avatar';
+import { PostCard } from '../components/community/PostCard';
+import { AvatarCropModal } from '../components/community/AvatarCropModal';
+import { compressImageFile, uploadImageToStorage } from '../lib/imageUtils';
+import { downloadDataUrl, generateBrandedQR } from '../lib/qrUtils';
+import { ENGINEERING_DISCIPLINES, LEVELS } from '../data/universities';
+
+export function ProfilePage() {
+  const { username } = useParams<{ username: string }>();
+  const { firebaseUser, profile: myProfile, updateMyProfile, logout } = useAuth();
+  const { toast } = useToast();
+  const navigate = useNavigate();
+
+  const [viewedProfile, setViewedProfile] = useState<StudentProfile | null>(null);
+  const [posts, setPosts] = useState<CommunityPost[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<'posts' | 'media'>('posts');
+  const [isFollowing, setIsFollowing] = useState(false);
+  const [starredIds, setStarredIds] = useState<Set<string>>(new Set());
+
+  // Modals
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [profileQrUrl, setProfileQrUrl] = useState('');
+  const [editOpen, setEditOpen] = useState(false);
+  const [cropSrc, setCropSrc] = useState<string | null>(null);
+  const [followListType, setFollowListType] = useState<'followers' | 'following' | null>(null);
+  const [followProfiles, setFollowProfiles] = useState<StudentProfile[]>([]);
+
+  // Edit form
+  const [editName, setEditName] = useState('');
+  const [editBio, setEditBio] = useState('');
+  const [editWebsite, setEditWebsite] = useState('');
+  const [editDiscipline, setEditDiscipline] = useState('');
+  const [editLevel, setEditLevel] = useState<EngineeringLevel>('300L');
+
+  const isOwn = Boolean(firebaseUser && viewedProfile && firebaseUser.uid === viewedProfile.uid);
+
+  useEffect(() => {
+    const clean = username?.toLowerCase() || '';
+    if (!clean) return;
+    setLoading(true);
+
+    const load = async () => {
+      try {
+        const claimSnap = await getDoc(doc(db, 'usernames', clean));
+        if (claimSnap.exists()) {
+          const uid = claimSnap.data().uid as string;
+          const profSnap = await getDoc(doc(db, 'profiles', uid));
+          if (profSnap.exists()) {
+            const p = profSnap.data() as StudentProfile;
+            setViewedProfile(p);
+            const postSnap = await getDocs(
+              query(
+                collection(db, 'posts'),
+                where('visibility', '==', 'public'),
+                where('authorId', '==', uid),
+                limit(40)
+              )
+            );
+            setPosts(
+              postSnap.docs
+                .map((d) => ({ id: d.id, ...(d.data() as Omit<CommunityPost, 'id'>) }))
+                .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+            );
+            setLoading(false);
+            return;
+          }
+        }
+      } catch {
+        // fallback to seed profiles
+      }
+
+      const seed = SEED_PROFILES.find((s) => s.username.toLowerCase() === clean) || null;
+      setViewedProfile(seed);
+      setPosts(seed ? SEED_POSTS.filter((p) => p.authorUsername === seed.username) : []);
+      setLoading(false);
+    };
+
+    void load();
+  }, [username]);
+
+  useEffect(() => {
+    if (!firebaseUser || !viewedProfile || viewedProfile.uid.startsWith('seed_')) return;
+    getDoc(doc(db, 'follows', `${firebaseUser.uid}_${viewedProfile.uid}`))
+      .then((s) => setIsFollowing(s.exists()))
+      .catch(() => {});
+  }, [firebaseUser, viewedProfile]);
+
+  const openQrModal = async () => {
+    if (!viewedProfile) return;
+    setQrModalOpen(true);
+    const link = `${window.location.origin}/u/${viewedProfile.username}`;
+    const url = await generateBrandedQR(link, {
+      size: 360,
+      label: `@${viewedProfile.username.toUpperCase()} · ${viewedProfile.universityShort || 'NIGINE'}`,
+    });
+    setProfileQrUrl(url);
+  };
+
+  const openEditModal = () => {
+    if (!viewedProfile) return;
+    setEditName(viewedProfile.fullName);
+    setEditBio(viewedProfile.bio || '');
+    setEditWebsite(viewedProfile.website || '');
+    setEditDiscipline(viewedProfile.discipline);
+    setEditLevel(viewedProfile.level);
+    setEditOpen(true);
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await updateMyProfile({
+        fullName: editName.trim(),
+        bio: editBio.trim(),
+        website: editWebsite.trim(),
+        discipline: editDiscipline,
+        level: editLevel,
+      });
+      setViewedProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              fullName: editName.trim(),
+              bio: editBio.trim(),
+              website: editWebsite.trim(),
+              discipline: editDiscipline,
+              level: editLevel,
+            }
+          : prev
+      );
+      setEditOpen(false);
+      toast('Profile updated.', 'success');
+    } catch {
+      toast('Could not update profile.', 'error');
+    }
+  };
+
+  const handleAvatarSave = async (blob: Blob) => {
+    if (!firebaseUser) return;
+    try {
+      const url = await uploadImageToStorage(`users/${firebaseUser.uid}/avatar_${Date.now()}.jpg`, blob);
+      await updateMyProfile({ avatarUrl: url });
+      setViewedProfile((prev) => (prev ? { ...prev, avatarUrl: url } : prev));
+      setCropSrc(null);
+      toast('Profile picture updated!', 'success');
+    } catch {
+      toast('Avatar upload failed.', 'error');
+    }
+  };
+
+  const handleBannerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !firebaseUser) return;
+    try {
+      const compressed = await compressImageFile(file, 1400, 0.8);
+      const url = await uploadImageToStorage(`users/${firebaseUser.uid}/banner_${Date.now()}.jpg`, compressed);
+      await updateMyProfile({ bannerUrl: url });
+      setViewedProfile((prev) => (prev ? { ...prev, bannerUrl: url } : prev));
+      toast('Cover banner updated.', 'success');
+    } catch {
+      toast('Could not upload banner.', 'error');
+    }
+  };
+
+  const handleFollowToggle = async () => {
+    if (!firebaseUser || !myProfile || !viewedProfile) {
+      navigate('/auth');
+      return;
+    }
+    const next = !isFollowing;
+    setIsFollowing(next);
+    setViewedProfile((p) =>
+      p ? { ...p, followersCount: Math.max(0, p.followersCount + (next ? 1 : -1)) } : p
+    );
+
+    if (viewedProfile.uid.startsWith('seed_')) return;
+
+    const edgeId = `${firebaseUser.uid}_${viewedProfile.uid}`;
+    const now = new Date().toISOString();
+    try {
+      if (next) {
+        await setDoc(doc(db, 'follows', edgeId), {
+          followerUid: firebaseUser.uid,
+          followingUid: viewedProfile.uid,
+          createdAt: now,
+        });
+        await updateDoc(doc(db, 'profiles', viewedProfile.uid), { followersCount: increment(1), updatedAt: now });
+        await updateDoc(doc(db, 'profiles', firebaseUser.uid), { followingCount: increment(1), updatedAt: now });
+      } else {
+        await deleteDoc(doc(db, 'follows', edgeId));
+        await updateDoc(doc(db, 'profiles', viewedProfile.uid), { followersCount: increment(-1), updatedAt: now });
+        await updateDoc(doc(db, 'profiles', firebaseUser.uid), { followingCount: increment(-1), updatedAt: now });
+      }
+    } catch {
+      setIsFollowing(!next);
+      toast('Could not update follow status.', 'error');
+    }
+  };
+
+  const openFollowList = async (type: 'followers' | 'following') => {
+    if (!viewedProfile) return;
+    setFollowListType(type);
+    if (viewedProfile.uid.startsWith('seed_')) {
+      setFollowProfiles(SEED_PROFILES.filter((p) => p.uid !== viewedProfile.uid).slice(0, 4));
+      return;
+    }
+    try {
+      const field = type === 'followers' ? 'followingUid' : 'followerUid';
+      const targetField = type === 'followers' ? 'followerUid' : 'followingUid';
+      const snap = await getDocs(query(collection(db, 'follows'), where(field, '==', viewedProfile.uid), limit(30)));
+      const uids = snap.docs.map((d) => d.data()[targetField] as string);
+      const list = await Promise.all(
+        uids.map(async (u) => {
+          const p = await getDoc(doc(db, 'profiles', u));
+          return p.exists() ? (p.data() as StudentProfile) : null;
+        })
+      );
+      setFollowProfiles(list.filter((p): p is StudentProfile => Boolean(p)));
+    } catch {
+      setFollowProfiles([]);
+    }
+  };
+
+  if (loading) {
+    return (
+      <CommunityShell>
+        <div className="p-10 text-center text-sm text-slate-500">Loading profile...</div>
+      </CommunityShell>
+    );
+  }
+
+  if (!viewedProfile) {
+    return (
+      <CommunityShell>
+        <div className="p-12 text-center space-y-3">
+          <h1 className="font-display font-bold text-xl text-slate-950 dark:text-white">
+            Student not found
+          </h1>
+          <p className="text-sm text-slate-500">No profile exists for @{username}.</p>
+          <Link to="/community" className="text-xs font-semibold text-[#E85D04] hover:underline">
+            Return to feed
+          </Link>
+        </div>
+      </CommunityShell>
+    );
+  }
+
+  const rep = getReputationTier(viewedProfile.starsReceived || 0);
+  const connector = getConnectorTier(viewedProfile.referralsCount || 0);
+  const displayPosts = tab === 'media' ? posts.filter((p) => p.images && p.images.length > 0) : posts;
+
+  return (
+    <CommunityShell>
+      {/* Cover Banner */}
+      <div className="relative h-36 sm:h-44 bg-[#0D1117] blueprint-grid overflow-hidden">
+        {viewedProfile.bannerUrl && (
+          <img
+            src={viewedProfile.bannerUrl}
+            alt="Profile cover"
+            className="w-full h-full object-cover"
+          />
+        )}
+        {isOwn && (
+          <label className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 rounded-lg bg-slate-950/75 text-white px-3 py-1.5 text-xs font-semibold cursor-pointer hover:bg-[#E85D04] transition-colors">
+            <Camera className="w-3.5 h-3.5" /> Cover
+            <input type="file" accept="image/*" onChange={handleBannerUpload} className="hidden" />
+          </label>
+        )}
+      </div>
+
+      {/* Profile Header */}
+      <div className="px-4 sm:px-6 pb-5 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-end justify-between -mt-12 mb-4 gap-3">
+          <div className="relative">
+            <Avatar
+              src={viewedProfile.avatarUrl}
+              name={viewedProfile.fullName}
+              size="xl"
+              className="ring-4 ring-white dark:ring-[#10151D]"
+            />
+            {isOwn && (
+              <label
+                aria-label="Upload and crop profile picture"
+                className="absolute bottom-0 right-0 p-1.5 rounded-full bg-[#E85D04] text-white cursor-pointer shadow-md hover:bg-[#d15203]"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) setCropSrc(URL.createObjectURL(f));
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void openQrModal()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold hover:border-[#E85D04]"
+            >
+              <QrCode className="w-3.5 h-3.5" /> Share QR
+            </button>
+            {isOwn ? (
+              <>
+                <button
+                  type="button"
+                  onClick={openEditModal}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold hover:border-[#E85D04]"
+                >
+                  <Edit3 className="w-3.5 h-3.5" /> Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await logout();
+                    navigate('/');
+                    toast('Signed out.', 'info');
+                  }}
+                  aria-label="Sign out"
+                  className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-rose-500"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleFollowToggle()}
+                className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+                  isFollowing
+                    ? 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                    : 'bg-[#E85D04] text-white hover:bg-[#d15203]'
+                }`}
+              >
+                {isFollowing ? 'Following' : 'Follow'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          <div>
+            <h1 className="font-display font-extrabold text-2xl text-slate-950 dark:text-white inline-flex items-center gap-1.5">
+              {viewedProfile.fullName}
+              {viewedProfile.verifiedStudent && (
+                <BadgeCheck className="w-5 h-5 text-emerald-500" aria-label="Verified student" />
+              )}
+            </h1>
+            <p className="font-mono text-xs text-slate-500">
+              @{viewedProfile.username} · {viewedProfile.university} · {viewedProfile.discipline} · {viewedProfile.level}
+            </p>
+          </div>
+
+          {/* Reputation & Connector Status Line */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-mono">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#E85D04]">
+              <Star className="w-3.5 h-3.5 fill-[#E85D04]" />
+              {rep.tier} ({viewedProfile.starsReceived} stars)
+            </span>
+            {connector.tier !== 'None' && (
+              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-600 dark:text-emerald-400">
+                <Award className="w-3.5 h-3.5" />
+                {connector.tier}
+              </span>
+            )}
+            {viewedProfile.verifiedStudent && (
+              <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                <ShieldCheck className="w-3.5 h-3.5" /> Verified student
+              </span>
+            )}
+          </div>
+
+          {viewedProfile.bio && (
+            <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+              {viewedProfile.bio}
+            </p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+            {viewedProfile.website && (
+              <a
+                href={viewedProfile.website.startsWith('http') ? viewedProfile.website : `https://${viewedProfile.website}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[#E85D04] hover:underline"
+              >
+                <Globe className="w-3.5 h-3.5" /> {viewedProfile.website.replace(/^https?:\/\//, '')}
+              </a>
+            )}
+            <span className="inline-flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5" />
+              Joined {new Date(viewedProfile.joinedAt).toLocaleDateString('en-NG', { month: 'short', year: 'numeric' })}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-5 pt-1 text-xs">
+            <button type="button" onClick={() => void openFollowList('following')} className="hover:underline">
+              <strong className="font-mono text-slate-950 dark:text-white">{viewedProfile.followingCount}</strong>{' '}
+              <span className="text-slate-500">Following</span>
+            </button>
+            <button type="button" onClick={() => void openFollowList('followers')} className="hover:underline">
+              <strong className="font-mono text-slate-950 dark:text-white">{viewedProfile.followersCount}</strong>{' '}
+              <span className="text-slate-500">Followers</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex border-b border-slate-200 dark:border-slate-800">
+        {(['posts', 'media'] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setTab(t)}
+            className={`flex-1 py-3 text-xs font-display font-bold uppercase tracking-wider border-b-2 transition-colors ${
+              tab === t
+                ? 'border-[#E85D04] text-slate-950 dark:text-white'
+                : 'border-transparent text-slate-500'
+            }`}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+
+      {displayPosts.length === 0 ? (
+        <div className="p-10 text-center text-sm text-slate-500">
+          No {tab} shared yet.
+        </div>
+      ) : (
+        displayPosts.map((p) => (
+          <PostCard
+            key={p.id}
+            post={p}
+            isStarred={starredIds.has(p.id)}
+            onStarToggle={(postItem, next) =>
+              setStarredIds((prev) => {
+                const s = new Set(prev);
+                if (next) s.add(postItem.id);
+                else s.delete(postItem.id);
+                return s;
+              })
+            }
+          />
+        ))
+      )}
+
+      {/* Share My Profile QR Modal */}
+      {qrModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setQrModalOpen(false)}
+          className="fixed inset-0 z-[105] bg-slate-950/75 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-6 text-center space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-base text-slate-950 dark:text-white">
+                Share Profile QR
+              </h2>
+              <button type="button" onClick={() => setQrModalOpen(false)} className="text-slate-400">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {profileQrUrl && (
+              <img
+                src={profileQrUrl}
+                alt={`Profile QR for @${viewedProfile.username}`}
+                className="w-60 mx-auto rounded-xl border border-slate-200 dark:border-slate-700"
+              />
+            )}
+            <div className="flex justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(`${window.location.origin}/u/${viewedProfile.username}`);
+                  toast('Profile URL copied.', 'success');
+                }}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold"
+              >
+                Copy Link
+              </button>
+              {profileQrUrl && (
+                <button
+                  type="button"
+                  onClick={() => downloadDataUrl(profileQrUrl, `nigine-${viewedProfile.username}.png`)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E85D04] px-3.5 py-2 text-xs font-semibold text-white"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download PNG
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Followers / Following Modal */}
+      {followListType && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setFollowListType(null)}
+          className="fixed inset-0 z-[105] bg-slate-950/75 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 space-y-4 max-h-[70vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-base capitalize text-slate-950 dark:text-white">
+                {followListType}
+              </h2>
+              <button type="button" onClick={() => setFollowListType(null)} className="text-slate-400">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {followProfiles.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">No accounts to display yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {followProfiles.map((p) => (
+                  <Link
+                    key={p.uid}
+                    to={`/u/${p.username}`}
+                    onClick={() => setFollowListType(null)}
+                    className="flex items-center gap-3 p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Avatar src={p.avatarUrl} name={p.fullName} size="sm" />
+                    <div>
+                      <p className="text-sm font-bold text-slate-950 dark:text-white">{p.fullName}</p>
+                      <p className="text-xs font-mono text-slate-500">
+                        @{p.username} · {p.universityShort}
+                      </p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Profile Modal */}
+      {editOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setEditOpen(false)}
+          className="fixed inset-0 z-[105] bg-slate-950/75 flex items-center justify-center p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveEdit}
+            className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-lg text-slate-950 dark:text-white">
+                Edit Profile
+              </h2>
+              <button type="button" onClick={() => setEditOpen(false)} className="text-slate-400">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <label className="block text-xs font-semibold">
+              Full Name
+              <input
+                type="text"
+                required
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="block text-xs font-semibold">
+              Bio
+              <textarea
+                rows={3}
+                maxLength={240}
+                value={editBio}
+                onChange={(e) => setEditBio(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-sm"
+              />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block text-xs font-semibold">
+                Discipline
+                <select
+                  value={editDiscipline}
+                  onChange={(e) => setEditDiscipline(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1117] px-2 py-2 text-xs"
+                >
+                  {ENGINEERING_DISCIPLINES.map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="block text-xs font-semibold">
+                Level
+                <select
+                  value={editLevel}
+                  onChange={(e) => setEditLevel(e.target.value as EngineeringLevel)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1117] px-2 py-2 text-xs"
+                >
+                  {LEVELS.map((l) => (
+                    <option key={l} value={l}>{l}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="block text-xs font-semibold">
+              Portfolio / GitHub URL
+              <input
+                type="text"
+                value={editWebsite}
+                onChange={(e) => setEditWebsite(e.target.value)}
+                placeholder="https://github.com/..."
+                className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-sm"
+              />
+            </label>
+            <button
+              type="submit"
+              className="w-full rounded-lg bg-[#E85D04] py-2.5 text-xs font-semibold text-white hover:bg-[#d15203]"
+            >
+              Save Changes
+            </button>
+
+            <div className="pt-4 mt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
+              <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500">
+                Privacy &amp; Your Data
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Your uploaded study notes, CBT attempts, SIWES tracker, and logbook entries are private to your account only.
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!firebaseUser || !viewedProfile) return;
+                  try {
+                    await deleteDoc(doc(db, 'users', firebaseUser.uid));
+                    await deleteDoc(doc(db, 'profiles', firebaseUser.uid));
+                    await deleteDoc(doc(db, 'usernames', viewedProfile.username));
+                    await firebaseUser.delete().catch(() => logout());
+                    toast('Account profile and private settings deleted.', 'info');
+                    navigate('/');
+                  } catch {
+                    toast('Sign in again recently to confirm account deletion.', 'warning');
+                  }
+                }}
+                className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline"
+              >
+                Delete my account and profile data
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {cropSrc && (
+        <AvatarCropModal
+          imageSrc={cropSrc}
+          onCancel={() => {
+            URL.revokeObjectURL(cropSrc);
+            setCropSrc(null);
+          }}
+          onSave={handleAvatarSave}
+        />
+      )}
+    </CommunityShell>
+  );
+}

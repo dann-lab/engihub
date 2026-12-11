@@ -1,422 +1,412 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   User,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
-  signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
-  updateProfile,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signOut as firebaseSignOut,
   onAuthStateChanged,
-  deleteUser as firebaseDeleteUser
+  reload,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
 } from 'firebase/auth';
-import { auth } from '../services/firebase';
 import {
-  firestoreService,
-  UserProfileData,
-  getLocalDateStr,
-  getLocalDayDiff
-} from '../services/firestoreService';
+  doc,
+  getDoc,
+  increment,
+  onSnapshot,
+  setDoc,
+  updateDoc,
+  arrayUnion,
+  arrayRemove,
+} from 'firebase/firestore';
+import { ADMIN_EMAIL, auth, db, googleProvider } from '../lib/firebase';
+import { EngineeringLevel, StudentProfile, UserPrivate } from '../types';
+import { NIGERIAN_INSTITUTIONS } from '../data/universities';
 
-interface AuthContextType {
-  currentUser: User | null;
-  userProfile: UserProfileData | null;
+interface OnboardingPayload {
+  fullName: string;
+  username: string;
+  university: string;
+  discipline: string;
+  level: EngineeringLevel;
+  bio: string;
+  referredBy?: string;
+  verificationMethod?: 'none' | 'school_email' | 'student_id';
+  schoolEmail?: string;
+  idPhotoUrl?: string;
+}
+
+interface AuthContextValue {
+  firebaseUser: User | null;
+  userPrivate: UserPrivate | null;
+  profile: StudentProfile | null;
   loading: boolean;
-  signInWithGoogle: () => Promise<void>;
-  signUpWithEmail: (email: string, pass: string, name: string) => Promise<void>;
-  signInWithEmail: (email: string, pass: string) => Promise<void>;
-  resetPassword: (email: string) => Promise<void>;
-  signOut: () => Promise<void>;
-  deleteAccount: () => Promise<void>;
-  updateProfileData: (data: Partial<UserProfileData>) => Promise<void>;
-  refreshProfile: () => Promise<void>;
-  recordDailyActivity: (topicMastered?: string, skillEarned?: string, incrementSession?: boolean) => Promise<void>;
-  getIdToken: () => Promise<string | null>;
   isAdmin: boolean;
+  isEmailVerified: boolean;
+  needsOnboarding: boolean;
+  signUpWithEmail: (email: string, password: string) => Promise<void>;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signInWithGoogle: () => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshVerificationStatus: () => Promise<boolean>;
+  logout: () => Promise<void>;
+  checkUsernameAvailable: (username: string) => Promise<boolean>;
+  completeOnboarding: (payload: OnboardingPayload) => Promise<void>;
+  updateMyProfile: (updates: Partial<StudentProfile>) => Promise<void>;
+  toggleBookmark: (postId: string) => Promise<boolean>;
+  toggleRsvp: (eventId: string) => Promise<boolean>;
+  toggleBlockUser: (targetUid: string) => Promise<void>;
+  toggleMuteUser: (targetUid: string) => Promise<void>;
 }
 
-function calculateStreak(
-  lastActiveDate?: string,
-  currentStreak: number = 1
-): { streak: number; lastActiveDate: string; needsUpdate: boolean; resetTodaySessions: boolean } {
-  const today = getLocalDateStr();
-  if (!lastActiveDate) {
-    return { streak: Math.max(1, currentStreak || 1), lastActiveDate: today, needsUpdate: true, resetTodaySessions: true };
-  }
-  if (lastActiveDate === today) {
-    return { streak: Math.max(1, currentStreak), lastActiveDate: today, needsUpdate: false, resetTodaySessions: false };
-  }
+const AuthContext = createContext<AuthContextValue | null>(null);
 
-  const diffDays = getLocalDayDiff(lastActiveDate, today);
-
-  if (diffDays === 1) {
-    // Yesterday was active: increment consecutive daily streak
-    return { streak: Math.max(1, currentStreak || 0) + 1, lastActiveDate: today, needsUpdate: true, resetTodaySessions: true };
-  } else if (diffDays < 0) {
-    // Minor clock offset behind stored date; preserve current streak
-    return { streak: Math.max(1, currentStreak), lastActiveDate: today, needsUpdate: false, resetTodaySessions: false };
-  } else {
-    // Missed at least one full day: reset daily streak to 1
-    return { streak: 1, lastActiveDate: today, needsUpdate: true, resetTodaySessions: true };
-  }
-}
-
-function readCachedProfile(uid: string): UserProfileData | null {
-  try {
-    const raw = localStorage.getItem(`engihub_profile_${uid}`);
-    return raw ? (JSON.parse(raw) as UserProfileData) : null;
-  } catch {
-    return null;
-  }
-}
-
-function writeCachedProfile(profile: UserProfileData) {
-  try {
-    localStorage.setItem(`engihub_profile_${profile.id}`, JSON.stringify(profile));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [userProfile, setUserProfile] = useState<UserProfileData | null>(null);
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [userPrivate, setUserPrivate] = useState<UserPrivate | null>(null);
+  const [profile, setProfile] = useState<StudentProfile | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    let unsubProfile: (() => void) | null = null;
-
-    // Handle redirect fallback result if signInWithRedirect was triggered on mobile/popup-blocked browsers
-    getRedirectResult(auth).catch((err) => {
-      if (err?.code && err.code !== 'auth/no-auth-event') {
-        console.warn('Redirect sign-in notice:', err.code, err.message);
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        setUserPrivate(null);
+        setProfile(null);
+        setLoading(false);
       }
     });
-
-    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
-      setCurrentUser(user);
-      if (unsubProfile) {
-        unsubProfile();
-        unsubProfile = null;
-      }
-
-      if (user) {
-        const today = getLocalDateStr();
-        const cached = readCachedProfile(user.uid);
-        if (cached) {
-          setUserProfile(cached);
-        }
-
-        try {
-          let profile = await firestoreService.getUserProfile(user.uid).catch(() => null);
-
-          if (!profile) {
-            // Merge any cached onboarding progress if Firestore doc is being initialized
-            profile = {
-              id: user.uid,
-              email: (user.email || cached?.email || '').toLowerCase(),
-              displayName: user.displayName || cached?.displayName || 'Engineering Student',
-              university: cached?.university || '',
-              department: cached?.department || '',
-              level: cached?.level || '300L',
-              courses: cached?.courses || [],
-              onboardingCompleted: cached?.onboardingCompleted ?? false,
-              lowDataMode: cached?.lowDataMode ?? false,
-              theme: cached?.theme || 'dark',
-              studyStreakDays: cached?.studyStreakDays || 1,
-              lastActiveDate: today,
-              todaySessionsCount: cached?.lastActiveDate === today ? (cached?.todaySessionsCount || 0) : 0,
-              totalStudySessions: cached?.totalStudySessions || 0,
-              activeStudyDates: cached?.activeStudyDates || [today],
-              topicsMastered: cached?.topicsMastered || [],
-              skillsEarned: cached?.skillsEarned || [],
-              createdAt: cached?.createdAt || Date.now(),
-              updatedAt: Date.now()
-            };
-            await firestoreService.saveUserProfile(profile).catch((e) => {
-              console.warn('Initial profile sync notice:', e);
-            });
-          } else {
-            // Preserve higher local streak if offline progress hadn't synced yet
-            const baseStreak = Math.max(
-              Number(profile.studyStreakDays) || 1,
-              cached?.lastActiveDate === profile.lastActiveDate ? (Number(cached?.studyStreakDays) || 1) : 1
-            );
-            const streakInfo = calculateStreak(profile.lastActiveDate, baseStreak);
-            if (streakInfo.needsUpdate || !Array.isArray(profile.activeStudyDates)) {
-              const existingDates = Array.isArray(profile.activeStudyDates) ? profile.activeStudyDates : [];
-              const nextDates = existingDates.includes(today)
-                ? existingDates.slice(-30)
-                : [...existingDates, today].slice(-30);
-
-              profile = {
-                ...profile,
-                studyStreakDays: streakInfo.streak,
-                lastActiveDate: streakInfo.lastActiveDate,
-                todaySessionsCount: streakInfo.resetTodaySessions ? 0 : (profile.todaySessionsCount || 0),
-                totalStudySessions: profile.totalStudySessions || 0,
-                activeStudyDates: nextDates,
-                topicsMastered: Array.isArray(profile.topicsMastered) ? profile.topicsMastered : [],
-                skillsEarned: Array.isArray(profile.skillsEarned) ? profile.skillsEarned : []
-              };
-              await firestoreService.saveUserProfile(profile).catch((e) => {
-                console.warn('Streak sync update notice:', e);
-              });
-            }
-          }
-
-          writeCachedProfile(profile);
-          setUserProfile(profile);
-
-          // Real-time listener so streak & mastered topics update instantaneously across tabs
-          unsubProfile = firestoreService.subscribeToUserProfile(user.uid, (latest) => {
-            const normalized: UserProfileData = {
-              ...latest,
-              topicsMastered: Array.isArray(latest.topicsMastered) ? latest.topicsMastered : [],
-              skillsEarned: Array.isArray(latest.skillsEarned) ? latest.skillsEarned : [],
-              studyStreakDays: Math.max(1, Number(latest.studyStreakDays) || 1),
-              todaySessionsCount: Number(latest.todaySessionsCount) || 0,
-              totalStudySessions: Number(latest.totalStudySessions) || 0,
-            };
-            writeCachedProfile(normalized);
-            setUserProfile(normalized);
-          });
-        } catch (e) {
-          console.error('Error initializing user profile:', e);
-          if (!cached) {
-            const fallbackProfile: UserProfileData = {
-              id: user.uid,
-              email: (user.email || '').toLowerCase(),
-              displayName: user.displayName || 'Engineering Student',
-              university: '',
-              department: '',
-              level: '300L',
-              courses: [],
-              onboardingCompleted: false,
-              lowDataMode: false,
-              theme: 'dark',
-              studyStreakDays: 1,
-              lastActiveDate: today,
-              todaySessionsCount: 0,
-              totalStudySessions: 0,
-              activeStudyDates: [today],
-              topicsMastered: [],
-              skillsEarned: [],
-              createdAt: Date.now(),
-              updatedAt: Date.now()
-            };
-            writeCachedProfile(fallbackProfile);
-            setUserProfile(fallbackProfile);
-          }
-        }
-      } else {
-        setUserProfile(null);
-      }
-      setLoading(false);
-    });
-
-    return () => {
-      unsubscribeAuth();
-      if (unsubProfile) unsubProfile();
-    };
+    return unsubAuth;
   }, []);
 
-  const signInWithGoogle = async () => {
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    try {
-      await signInWithPopup(auth, provider);
-    } catch (err: any) {
-      if (err?.code === 'auth/popup-blocked' || err?.code === 'auth/cancelled-popup-request') {
-        await signInWithRedirect(auth, provider);
-        return;
-      }
-      throw err;
+  useEffect(() => {
+    if (!firebaseUser) return;
+    if (!firebaseUser.emailVerified) {
+      setLoading(false);
+      return;
     }
-  };
 
-  const signUpWithEmail = async (email: string, pass: string, name: string) => {
-    const cleanEmail = email.trim();
-    const cleanName = name.trim();
-    const cred = await createUserWithEmailAndPassword(auth, cleanEmail, pass);
-    if (cred.user) {
-      try {
-        await updateProfile(cred.user, { displayName: cleanName });
-      } catch (e) {
-        console.warn('Display name update notice:', e);
+    let privLoaded = false;
+    let profLoaded = false;
+    const finishIfReady = () => {
+      if (privLoaded && profLoaded) setLoading(false);
+    };
+
+    const unsubPrivate = onSnapshot(
+      doc(db, 'users', firebaseUser.uid),
+      (snap) => {
+        setUserPrivate(snap.exists() ? (snap.data() as UserPrivate) : null);
+        privLoaded = true;
+        finishIfReady();
+      },
+      () => {
+        privLoaded = true;
+        finishIfReady();
       }
+    );
 
-      try {
-        await sendEmailVerification(cred.user);
-      } catch (e) {
-        console.warn('Email verification send notice (non-blocking):', e);
+    const unsubProfile = onSnapshot(
+      doc(db, 'profiles', firebaseUser.uid),
+      (snap) => {
+        setProfile(snap.exists() ? (snap.data() as StudentProfile) : null);
+        profLoaded = true;
+        finishIfReady();
+      },
+      () => {
+        profLoaded = true;
+        finishIfReady();
       }
+    );
 
-      const today = getLocalDateStr();
-      const newProfile: UserProfileData = {
-        id: cred.user.uid,
-        email: (cred.user.email || cleanEmail).toLowerCase(),
-        displayName: cleanName,
-        university: '',
-        department: '',
-        level: '300L',
-        courses: [],
-        onboardingCompleted: false,
-        lowDataMode: false,
-        theme: 'dark',
-        studyStreakDays: 1,
-        lastActiveDate: today,
-        todaySessionsCount: 0,
-        totalStudySessions: 0,
-        activeStudyDates: [today],
-        topicsMastered: [],
-        skillsEarned: [],
-        createdAt: Date.now(),
-        updatedAt: Date.now()
-      };
-      writeCachedProfile(newProfile);
-      setUserProfile(newProfile);
-      await firestoreService.saveUserProfile(newProfile).catch((e) => {
-        console.warn('Profile save notice after signup:', e);
-      });
+    return () => {
+      unsubPrivate();
+      unsubProfile();
+    };
+  }, [firebaseUser, firebaseUser?.emailVerified]);
+
+  const isEmailVerified = Boolean(firebaseUser?.emailVerified);
+  const isAdmin = Boolean(
+    isEmailVerified &&
+      (firebaseUser?.email?.toLowerCase() === ADMIN_EMAIL || userPrivate?.role === 'admin')
+  );
+  const needsOnboarding = Boolean(firebaseUser && isEmailVerified && !profile);
+
+  const signUpWithEmail = useCallback(async (email: string, password: string) => {
+    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    await sendEmailVerification(cred.user);
+  }, []);
+
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    await signInWithEmailAndPassword(auth, email.trim(), password);
+  }, []);
+
+  const signInWithGoogle = useCallback(async () => {
+    await signInWithPopup(auth, googleProvider);
+  }, []);
+
+  const resendVerificationEmail = useCallback(async () => {
+    if (!auth.currentUser) throw new Error('No active account');
+    await sendEmailVerification(auth.currentUser);
+  }, []);
+
+  const refreshVerificationStatus = useCallback(async () => {
+    if (!auth.currentUser) return false;
+    await reload(auth.currentUser);
+    const refreshed = auth.currentUser;
+    if (refreshed.emailVerified) {
+      await refreshed.getIdToken(true);
+      setFirebaseUser({ ...refreshed } as User);
+      return true;
     }
-  };
+    return false;
+  }, []);
 
-  const signInWithEmail = async (email: string, pass: string) => {
-    await signInWithEmailAndPassword(auth, email.trim(), pass);
-  };
+  const logout = useCallback(async () => {
+    await signOut(auth);
+  }, []);
 
-  const resetPassword = async (email: string) => {
-    await sendPasswordResetEmail(auth, email.trim());
-  };
-
-  const signOut = async () => {
-    await firebaseSignOut(auth);
-    setUserProfile(null);
-    setCurrentUser(null);
-  };
-
-  const deleteAccount = async () => {
-    if (!currentUser) return;
-    const uid = currentUser.uid;
-    await firestoreService.deleteUserAccountData(uid);
+  const checkUsernameAvailable = useCallback(async (raw: string) => {
+    const clean = raw.trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,30}$/.test(clean)) return false;
     try {
-      localStorage.removeItem(`engihub_profile_${uid}`);
+      const snap = await getDoc(doc(db, 'usernames', clean));
+      return !snap.exists();
     } catch {
-      // Ignore
+      return false;
     }
-    await firebaseDeleteUser(currentUser);
-    setUserProfile(null);
-    setCurrentUser(null);
-  };
+  }, []);
 
-  const updateProfileData = async (data: Partial<UserProfileData>) => {
-    if (!userProfile || !currentUser) return;
-    const updated = { ...userProfile, ...data, updatedAt: Date.now() };
-    writeCachedProfile(updated);
-    setUserProfile(updated);
-    await firestoreService.saveUserProfile(updated);
-  };
-
-  const refreshProfile = async () => {
-    if (!currentUser) return;
-    const p = await firestoreService.getUserProfile(currentUser.uid);
-    if (p) {
-      writeCachedProfile(p);
-      setUserProfile(p);
+  const completeOnboarding = useCallback(async (payload: OnboardingPayload) => {
+    const user = auth.currentUser;
+    if (!user) throw new Error('Sign in required');
+    const cleanUsername = payload.username.trim().toLowerCase();
+    if (!/^[a-z0-9_]{3,30}$/.test(cleanUsername)) {
+      throw new Error('Username must be 3–30 lowercase letters, numbers, or underscores.');
     }
-  };
 
-  const recordDailyActivity = async (
-    topicMastered?: string,
-    skillEarned?: string,
-    incrementSession: boolean = true
-  ) => {
-    if (!currentUser) return;
-    try {
-      const todayStr = getLocalDateStr();
-      setUserProfile((prev) => {
-        if (!prev) return prev;
-        const streakInfo = calculateStreak(prev.lastActiveDate, prev.studyStreakDays);
-        const topics = Array.isArray(prev.topicsMastered) ? prev.topicsMastered : [];
-        const skills = Array.isArray(prev.skillsEarned) ? prev.skillsEarned : [];
-        const dates = Array.isArray(prev.activeStudyDates) ? prev.activeStudyDates : [];
-        const prevToday = prev.lastActiveDate === todayStr ? (Number(prev.todaySessionsCount) || 0) : 0;
-        const nextTodaySessions = incrementSession ? prevToday + 1 : prevToday;
-        const nextTotalSessions = incrementSession
-          ? (Number(prev.totalStudySessions) || 0) + 1
-          : (Number(prev.totalStudySessions) || 0);
+    const existingClaim = await getDoc(doc(db, 'usernames', cleanUsername));
+    if (existingClaim.exists() && existingClaim.data().uid !== user.uid) {
+      throw new Error('That @username is already taken. Try another one.');
+    }
 
-        const nextProfile: UserProfileData = {
-          ...prev,
-          studyStreakDays: streakInfo.streak,
-          lastActiveDate: todayStr,
-          todaySessionsCount: nextTodaySessions,
-          totalStudySessions: nextTotalSessions,
-          activeStudyDates: dates.includes(todayStr) ? dates.slice(-30) : [...dates, todayStr].slice(-30),
-          topicsMastered: topicMastered && !topics.includes(topicMastered) ? [...topics, topicMastered] : topics,
-          skillsEarned: skillEarned && !skills.includes(skillEarned) ? [...skills, skillEarned] : skills,
-          updatedAt: Date.now()
-        };
-        writeCachedProfile(nextProfile);
-        return nextProfile;
+    const now = new Date().toISOString();
+    const inst = NIGERIAN_INSTITUTIONS.find((i) => i.name === payload.university);
+    const role: 'student' | 'admin' =
+      user.email?.toLowerCase() === ADMIN_EMAIL ? 'admin' : 'student';
+
+    // Claim unique username
+    await setDoc(doc(db, 'usernames', cleanUsername), {
+      uid: user.uid,
+      username: cleanUsername,
+      createdAt: now,
+    });
+
+    // Private user record
+    const privateDoc: UserPrivate = {
+      uid: user.uid,
+      email: user.email || '',
+      role,
+      referredBy: payload.referredBy?.trim().toLowerCase() || '',
+      verificationStatus:
+        payload.verificationMethod && payload.verificationMethod !== 'none' ? 'pending' : 'none',
+      blockedUids: [],
+      mutedUids: [],
+      bookmarkedPostIds: [],
+      rsvpEventIds: [],
+      onboarded: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await setDoc(doc(db, 'users', user.uid), privateDoc);
+
+    // Public student profile
+    const profileDoc: StudentProfile = {
+      uid: user.uid,
+      fullName: payload.fullName.trim(),
+      username: cleanUsername,
+      university: payload.university,
+      universityShort: inst?.short || payload.university.slice(0, 14),
+      discipline: payload.discipline,
+      level: payload.level,
+      bio: payload.bio.trim(),
+      website: '',
+      avatarUrl: user.photoURL || '',
+      bannerUrl: '',
+      isNigerianStudent: true,
+      verifiedStudent: false,
+      starsReceived: 0,
+      referralsCount: 0,
+      followersCount: 0,
+      followingCount: 0,
+      role,
+      joinedAt: now,
+      updatedAt: now,
+    };
+    await setDoc(doc(db, 'profiles', user.uid), profileDoc);
+
+    // Optional verification submission
+    if (payload.verificationMethod && payload.verificationMethod !== 'none') {
+      await setDoc(doc(db, 'verification_requests', user.uid), {
+        uid: user.uid,
+        fullName: payload.fullName.trim(),
+        username: cleanUsername,
+        university: payload.university,
+        method: payload.verificationMethod,
+        schoolEmail: payload.schoolEmail?.trim() || '',
+        idPhotoUrl: payload.idPhotoUrl || '',
+        status: 'pending',
+        createdAt: now,
       });
-
-      const synced = await firestoreService.recordStudyStreak(currentUser.uid, topicMastered, skillEarned, incrementSession);
-      if (synced) {
-        writeCachedProfile(synced);
-        setUserProfile(synced);
-      }
-    } catch (err) {
-      console.warn('Failed recording daily activity:', err);
     }
-  };
 
-  const getIdToken = async (): Promise<string | null> => {
-    if (!auth.currentUser) return null;
-    return auth.currentUser.getIdToken();
-  };
+    // Credit inviter referral if valid @ref was supplied
+    const refUsername = payload.referredBy?.trim().toLowerCase();
+    if (refUsername && refUsername !== cleanUsername) {
+      try {
+        const refSnap = await getDoc(doc(db, 'usernames', refUsername));
+        if (refSnap.exists()) {
+          const inviterUid = refSnap.data().uid as string;
+          if (inviterUid && inviterUid !== user.uid) {
+            await setDoc(doc(db, 'invites', `${inviterUid}_${user.uid}`), {
+              inviterUid,
+              inviterUsername: refUsername,
+              inviteeUid: user.uid,
+              inviteeName: payload.fullName.trim(),
+              inviteeUsername: cleanUsername,
+              createdAt: now,
+            });
+            await updateDoc(doc(db, 'profiles', inviterUid), {
+              referralsCount: increment(1),
+              starsReceived: increment(5),
+              updatedAt: now,
+            });
+            await setDoc(doc(db, 'notifications', `inv_${inviterUid}_${user.uid}`), {
+              recipientUid: inviterUid,
+              actorUid: user.uid,
+              actorName: payload.fullName.trim(),
+              actorUsername: cleanUsername,
+              type: 'invite',
+              preview: 'joined NIGINE with your invite link (+5 bonus stars)',
+              read: false,
+              createdAt: now,
+            });
+          }
+        }
+      } catch {
+        // Non-blocking referral attribution
+      }
+    }
+  }, []);
 
-  const ADMIN_EMAILS = ['dannistec3@gmail.com', 'danielolorunlana59@gmail.com'];
-  const isAdmin = !!currentUser?.email && ADMIN_EMAILS.includes(currentUser.email.toLowerCase().trim());
+  const updateMyProfile = useCallback(async (updates: Partial<StudentProfile>) => {
+    const uid = auth.currentUser?.uid;
+    if (!uid) throw new Error('Sign in required');
+    const allowed: Record<string, unknown> = {
+      updatedAt: new Date().toISOString(),
+    };
+    const keys: (keyof StudentProfile)[] = [
+      'fullName',
+      'university',
+      'universityShort',
+      'discipline',
+      'level',
+      'bio',
+      'website',
+      'avatarUrl',
+      'bannerUrl',
+    ];
+    for (const k of keys) {
+      if (updates[k] !== undefined) allowed[k] = updates[k];
+    }
+    await updateDoc(doc(db, 'profiles', uid), allowed);
+  }, []);
+
+  const toggleBookmark = useCallback(
+    async (postId: string) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || !userPrivate) return false;
+      const has = userPrivate.bookmarkedPostIds?.includes(postId) ?? false;
+      await updateDoc(doc(db, 'users', uid), {
+        bookmarkedPostIds: has ? arrayRemove(postId) : arrayUnion(postId),
+        updatedAt: new Date().toISOString(),
+      });
+      return !has;
+    },
+    [userPrivate]
+  );
+
+  const toggleRsvp = useCallback(
+    async (eventId: string) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || !userPrivate) return false;
+      const has = userPrivate.rsvpEventIds?.includes(eventId) ?? false;
+      await updateDoc(doc(db, 'users', uid), {
+        rsvpEventIds: has ? arrayRemove(eventId) : arrayUnion(eventId),
+        updatedAt: new Date().toISOString(),
+      });
+      return !has;
+    },
+    [userPrivate]
+  );
+
+  const toggleBlockUser = useCallback(
+    async (targetUid: string) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || !userPrivate) return;
+      const has = userPrivate.blockedUids?.includes(targetUid) ?? false;
+      await updateDoc(doc(db, 'users', uid), {
+        blockedUids: has ? arrayRemove(targetUid) : arrayUnion(targetUid),
+        updatedAt: new Date().toISOString(),
+      });
+    },
+    [userPrivate]
+  );
+
+  const toggleMuteUser = useCallback(
+    async (targetUid: string) => {
+      const uid = auth.currentUser?.uid;
+      if (!uid || !userPrivate) return;
+      const has = userPrivate.mutedUids?.includes(targetUid) ?? false;
+      await updateDoc(doc(db, 'users', uid), {
+        mutedUids: has ? arrayRemove(targetUid) : arrayUnion(targetUid),
+        updatedAt: new Date().toISOString(),
+      });
+    },
+    [userPrivate]
+  );
 
   return (
     <AuthContext.Provider
       value={{
-        currentUser,
-        userProfile,
+        firebaseUser,
+        userPrivate,
+        profile,
         loading,
-        signInWithGoogle,
+        isAdmin,
+        isEmailVerified,
+        needsOnboarding,
         signUpWithEmail,
         signInWithEmail,
-        resetPassword,
-        signOut,
-        deleteAccount,
-        updateProfileData,
-        refreshProfile,
-        recordDailyActivity,
-        getIdToken,
-        isAdmin
+        signInWithGoogle,
+        resendVerificationEmail,
+        refreshVerificationStatus,
+        logout,
+        checkUsernameAvailable,
+        completeOnboarding,
+        updateMyProfile,
+        toggleBookmark,
+        toggleRsvp,
+        toggleBlockUser,
+        toggleMuteUser,
       }}
     >
       {children}
     </AuthContext.Provider>
   );
-};
+}
 
-export const useAuth = () => {
+export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth must be used within AuthProvider');
   return ctx;
-};
+}

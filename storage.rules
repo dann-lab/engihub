@@ -1,0 +1,79 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidImage() {
+      return request.resource.size < 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    function isValidStudyDoc() {
+      return request.resource.size < 10 * 1024 * 1024 && (
+        request.resource.contentType.matches('image/(jpeg|png|webp)') ||
+        request.resource.contentType == 'application/pdf' ||
+        request.resource.contentType == 'text/plain' ||
+        request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+        request.resource.contentType == 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+      );
+    }
+
+    function isValidCvDoc() {
+      return request.resource.size < 5 * 1024 * 1024 && (
+        request.resource.contentType == 'application/pdf' ||
+        request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+    }
+
+    // Public avatars & banners scoped to owner UID
+    match /users/{uid}/{fileName} {
+      allow read: if true;
+      allow write: if isVerified() && request.auth.uid == uid && isValidImage();
+      allow delete: if isVerified() && request.auth.uid == uid;
+    }
+
+    // Community post photos scoped to uploader UID
+    match /posts/{uid}/{fileName} {
+      allow read: if true;
+      allow write: if isVerified() && request.auth.uid == uid && isValidImage();
+      allow delete: if isVerified() && request.auth.uid == uid;
+    }
+
+    // Private uploaded lecture notes, slides, and photos (owner only)
+    match /notes/{uid}/{fileName} {
+      allow read: if isVerified() && request.auth.uid == uid;
+      allow write: if isVerified() && request.auth.uid == uid && isValidStudyDoc();
+      allow delete: if isVerified() && request.auth.uid == uid;
+    }
+
+    // Private student CVs for SIWES (owner only)
+    match /cvs/{uid}/{fileName} {
+      allow read: if isVerified() && request.auth.uid == uid;
+      allow write: if isVerified() && request.auth.uid == uid && isValidCvDoc();
+      allow delete: if isVerified() && request.auth.uid == uid;
+    }
+
+    // Student ID verification photos (private to owner and admin email)
+    match /verifications/{uid}/{fileName} {
+      allow read: if isVerified() && (
+        request.auth.uid == uid ||
+        request.auth.token.email == 'danielolorunlana59@gmail.com'
+      );
+      allow write: if isVerified() && request.auth.uid == uid && isValidImage();
+    }
+
+    // CMS cover images (admin upload only)
+    match /cms/{fileName} {
+      allow read: if true;
+      allow write: if isVerified() &&
+        request.auth.token.email == 'danielolorunlana59@gmail.com' &&
+        isValidImage();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

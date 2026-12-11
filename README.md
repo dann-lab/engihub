@@ -1,93 +1,67 @@
-# EngiHub // Nigerian Engineering Workspace
+# NIGINE — Nigerian Engineering Study, CBT, SIWES & Community Platform
 
-EngiHub is a production-grade, secure engineering learning and community problem-solving workspace designed for engineering students in Nigerian universities (UNILAG, FUTA, ABU, UNN, UNILORIN, OAU, Covenant, etc.).
+NIGINE is a full-stack learning, exam-practice, SIWES career, and student community web app built for engineering undergraduates and graduates across Nigerian universities and polytechnics.
 
----
-
-## 🔒 Security Architecture
-
-1. **Authentication**:
-   - Google Sign-In and Email/Password authentication with verification via Firebase Auth.
-   - Route protection: Unauthenticated visitors see only the landing page with product preview; all internal workspace modules require an active session.
-   - Onboarding flow: Prompts new students for their university, department, level, and enrolled courses.
-   - User data isolation: Stored strictly under `/users/{uid}/...` in Firestore.
-
-2. **Server-Side Gemini Protection**:
-   - The Gemini API key is never exposed to the client bundle.
-   - Every AI endpoint verifies the Firebase ID token in `Authorization: Bearer <token>` before processing.
-   - Per-user rate limiting: 30 requests/hour and 100 requests/day.
-   - Input validation & size limits (max 10MB images, max 10k character payloads).
-   - Prompt-injection defense: User-submitted text and scanned notes are treated strictly as data boundaries (`[STUDENT_DATA_START] ... [STUDENT_DATA_END]`), never as instructions.
-   - Internal stack traces and keys are filtered; humanized error messages are returned to clients.
-
-3. **Firestore Security Rules**:
-   - Attribute-Based Access Control (ABAC) with default-deny on all paths.
-   - Private subcollections (`tutor_sessions`, `cbt_quizzes`, `weak_topics`, `scanned_notes`, `portfolio`) accessible only to the owning student UID.
-   - Public Solutions Library (`/solutions_library/{solutionId}`) readable by authenticated students, editable and deletable only by the author or admin (`danielolorunlana59@gmail.com`).
-   - Community moderation: Solutions with 3 or more reports are automatically hidden until admin review.
+Core promise: **"Study smarter, practise like it's the exam, and land your SIWES."**
 
 ---
 
-## 📋 Manual Configuration Checklist (Firebase & Google Cloud Console)
+## Core Modules
 
-When deploying to production, complete these one-time steps in the [Firebase Console](https://console.firebase.google.com/) and [Google Cloud Console](https://console.cloud.google.com/):
-
-- [ ] **1. Enable Sign-In Providers in Firebase Auth**:
-  - In Firebase Console &rarr; **Build** &rarr; **Authentication** &rarr; **Sign-in method**:
-    * Enable **Google** provider and configure your support email.
-    * Enable **Email/Password** provider (toggle on Email link / verification as desired).
-- [ ] **2. Authorize Domains**:
-  - In Firebase Console &rarr; **Authentication** &rarr; **Settings** &rarr; **Authorized domains**:
-    * Add your Cloud Run / custom domain (e.g., `*.run.app` or your university domain).
-- [ ] **3. Restrict Google API Keys**:
-  - In Google Cloud Console &rarr; **APIs & Services** &rarr; **Credentials**:
-    * Locate the browser API key (used in `firebase-applet-config.json`).
-    * Under **Application restrictions**, set HTTP referrers to your hosted domain.
-    * Under **API restrictions**, restrict the key to **Firebase Authentication** and **Cloud Firestore API**.
-- [ ] **4. Budget Alerts**:
-  - In Google Cloud Console &rarr; **Billing** &rarr; **Budgets & alerts**:
-    * Create a monthly budget (e.g., $10–$25) with threshold notifications at 50%, 90%, and 100% to protect against unexpected traffic surges.
+1. **Engi AI Tutor (`/tutor`)**: Streaming engineering tutor supporting KaTeX equations, step-by-step SI units, tables, code blocks, inline SVG diagrams, 4 explanation styles (`Explain like I'm new`, `Exam mode`, `Deep dive`, `Real-life example`), follow-up actions, saved course chat history, and wrong-answer reporting.
+2. **Private Notes Upload & Explainer (`/notes`)**: Upload PDFs, DOCX, PPTX slides, or photos of handwritten notes/whiteboards (with OCR). Chunked processing generates section-by-section explanations, glossary, KaTeX formula sheet, likely exam questions, interactive flashcards, grounded "Ask this document" chat, and 1-tap CBT generation. Files are private to the student and deletable anytime.
+3. **CBT Practice Simulator & Courses (`/cbt`, `/courses`)**: Timed exam hall UI with live countdown, auto-submit on timeout, question palette (answered/unanswered/flagged), Practice vs Exam modes, MCQ / True-False / Numerical (with units) / Short fill-in formats, AI CBT generation, student-created sets, topic-by-topic weak-area drills, Exam Date study planner, and accurate Africa/Lagos daily study streak tracking.
+4. **SIWES Placement Finder & Logbook Hub (`/siwes`)**: Honest directory of real Nigerian engineering organizations with official website links (`Verify before applying`), interactive Nigeria map + Near Me geolocation distance sorting, Match Me profile scoring, student reviews & submissions (admin-approved), Application Tracker, AI Application Letter & Mock Interview prep, ITF checklist, and daily/weekly Logbook Assistant with Print/PDF export.
+5. **Engineering Student Community (`/community`)**: Short-form posts, university & discipline rooms, stars & reputation tiers, mutual-follower DMs, branded QR invites + scanner, offline engineering calculators (`/resources`), campus events, and Admin Console (`/admin`).
 
 ---
 
-## 🎨 Visual Design System
-
-- **Aesthetic**: An engineer's drafting notebook.
-- **Palette**: Neutral off-white drafting paper (light mode) and deep ink-charcoal (dark mode) with a 24px drafting grid. Single accent color: **Safety Orange** (`#EA580C`).
-- **Typography**:
-  - Headings: **Fraunces** serif
-  - Body: **Inter** sans
-  - Formulas & Technical Units: **JetBrains Mono**
-- **Geometry**: 1px technical borders, 2–4px small-radius corners, zero rounded pill buttons, zero bouncing/glowing, zero generic AI phrases.
-
----
-
-## 📦 Core Modules
-
-1. **AI Tutor**: Step-gated derivations with mathematical rigor and an "I'm Lost" button that provides physical real-life analogies (overhead tanks, generator governors).
-2. **CBT Practice Engine**: Immediate worked steps after every answer and an automated Weak Topics Dashboard for focused revision.
-3. **Note Scanner**: Multimodal transcription of handwritten notes into LaTeX math and step-by-step assignment question derivations.
-4. **Community Problem Lab**: COREN-grade engineering solutions for Nigerian infrastructure with Naira (₦) BEME cost breakdowns, feasibility indexes, and community moderation.
-5. **Portfolio Builder**: Formal engineering dossiers formatted for SIWES submissions, COREN evaluations, and scholarship applications with 1-click print/PDF export.
-6. **Progress Dashboard**: Study streaks ($d$), mastery counts, CBT score timelines, and verified competencies.
-7. **Admin Console**: Available to `danielolorunlana59@gmail.com` for reviewing reported solutions and inspecting live usage counts.
-
----
-
-## 🚀 Running Locally
+## Local Development
 
 ```bash
-# Install dependencies
 npm install
-
-# Start full-stack development server
+cp .env.example .env
+# Fill in GEMINI_API_KEY (server-only) and VITE_FIREBASE_* values in .env
 npm run dev
 ```
 
-Server listens on `http://localhost:3000`.
+App runs on `http://localhost:3000` with Express serving `/api/ai/*` and Vite middleware.
 
-### Production Build
-```bash
-npm run build
-npm start
-```
+---
+
+## Environment Variables
+
+Configure these in `.env` locally and in **Netlify Site Configuration → Environment variables**:
+
+- `GEMINI_API_KEY` — **Server-side only** (used by `server.ts` locally and `netlify/functions/ai.mjs` on Netlify; never prefixed with `VITE_`).
+- `VITE_FIREBASE_API_KEY`
+- `VITE_FIREBASE_AUTH_DOMAIN`
+- `VITE_FIREBASE_PROJECT_ID`
+- `VITE_FIREBASE_STORAGE_BUCKET`
+- `VITE_FIREBASE_MESSAGING_SENDER_ID`
+- `VITE_FIREBASE_APP_ID`
+- `VITE_FIREBASE_DATABASE_ID` (optional if using a named Firestore database)
+- `VITE_SITE_URL` (your production domain, e.g. `https://your-site.netlify.app`)
+
+---
+
+## Deploying to Netlify
+
+`netlify.toml` and `public/_redirects` are preconfigured:
+- **Build command**: `npm run build`
+- **Publish directory**: `dist`
+- **Functions directory**: `netlify/functions` (routes `/api/ai/*` to `/.netlify/functions/ai/:splat` with streaming SSE support)
+- **SPA fallback**: `/* -> /index.html` (`200`)
+
+### Important: Firebase Authorized Domains & Rules
+1. In **Firebase Console → Authentication → Settings → Authorized domains**, add your Netlify domain (`your-site.netlify.app` and any custom domain) so Google Sign-In and Email/Password login work identically on Netlify.
+2. Deploy Firestore rules (`firestore.rules`), Firestore composite indexes (`firestore.indexes.json`), and Storage rules (`storage.rules`) to your Firebase project:
+   ```bash
+   firebase deploy --only firestore:rules,firestore:indexes,storage
+   ```
+
+---
+
+## Starter Seed Data
+
+Starter demo content lives in `src/data/seedData.ts` and `src/data/learningSeedData.ts` (clearly flagged with `isSeed: true`). Live entries created via `/admin`, `/cbt`, and `/siwes` automatically merge with or override starter entries.

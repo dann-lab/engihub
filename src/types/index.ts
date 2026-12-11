@@ -1,310 +1,459 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
+export type EngineeringLevel = '100L' | '200L' | '300L' | '400L' | '500L' | 'Graduate';
 
-export type NavigationModule = 
-  | 'learn' 
-  | 'practice' 
-  | 'ask' 
-  | 'projects' 
-  | 'community'
-  | 'me' 
-  | 'help'
-  | 'tutor' 
-  | 'cbt' 
-  | 'scanner' 
-  | 'problem-lab' 
-  | 'portfolio' 
-  | 'dashboard' 
-  | 'settings' 
-  | 'admin';
+export type ReputationTier = 'Rookie' | 'Builder' | 'Engineer' | 'Chief';
 
-export type EngineeringField = 'mechanical' | 'electrical' | 'civil' | 'chemical' | 'agricultural' | 'general';
+export type ConnectorTier = 'None' | 'Connector I' | 'Connector II' | 'Chief Connector';
 
-export type DifficultyLevel = 'easy' | 'exam-level' | 'hard';
+export type TutorMode = 'new' | 'exam' | 'deep' | 'reallife';
 
-export interface TutorStep {
-  id: string;
-  stepNumber: number;
-  title: string;
-  content: string;
-  isLostAnalogy?: boolean;
-  timestamp: number;
+export interface SiwesStudentProfile {
+  discipline: string;
+  level: EngineeringLevel;
+  preferredStates: string[];
+  preferredCities: string;
+  willingToRelocate: boolean;
+  skills: string[];
+  availability: string;
+  cvUrl?: string;
+  cvFileName?: string;
+  alertsEnabled?: boolean;
 }
 
-export interface TutorSession {
-  id: string;
-  topic: string;
-  course: string;
-  steps: TutorStep[];
-  currentStepIndex: number;
-  isCompleted: boolean;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export type QuestionType = 'multiple_choice' | 'true_false' | 'fill_blank' | 'numeric_calc' | 'multi_select';
-
-export type CBTMode = 'practice' | 'exam_simulation' | 'quick_10' | 'weak_spot' | 'daily_challenge';
-
-export type CBTSource = 'course_topic' | 'free_text' | 'uploaded_note' | 'past_question';
-
-export interface CBTQuestion {
-  id: string;
-  type: QuestionType;
-  question: string;
-  options?: string[];
-  correctAnswerIndex?: number;
-  correctAnswerIndices?: number[];
-  correctAnswerText?: string;
-  numericAnswer?: number;
-  numericTolerance?: number;
-  unit?: string;
-  explanation: string;
-  conceptTested: string;
-  whyOtherOptionsWrong?: string;
-  topic: string;
-  subtopic: string;
-  difficulty: DifficultyLevel;
-  userSelectedIndex?: number;
-  userSelectedIndices?: number[];
-  userTextAnswer?: string;
-  userNumericAnswer?: number;
-  isCorrect?: boolean;
-  isAnswered?: boolean;
-  isBookmarked?: boolean;
-  isFlagged?: boolean;
-  simplerExplanation?: string;
-}
-
-export interface CBTQuiz {
-  id: string;
-  topic: string;
-  course?: string;
-  mode: CBTMode;
-  difficulty: DifficultyLevel;
-  questions: CBTQuestion[];
-  score: number;
-  totalQuestions: number;
-  completedAt?: number;
-  durationSeconds: number;
-}
-
-export interface SpacedRepetitionItem {
-  id: string;
-  question: CBTQuestion;
-  reviewStage: 1 | 2 | 3 | 4; // 1 day, 3 days, 7 days, 14 days
-  nextReviewAt: number;
-  intervalDays: number;
-  consecutiveCorrect: number;
-  lastMissedAt: number;
-}
-
-export type AnswerStyle = 'quick' | 'step_by_step' | 'exam_answer' | 'deep_dive';
-
-export interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  timestamp: number;
-  sources?: Array<{ title: string; url: string }>;
-  attachment?: {
-    name: string;
-    type: string;
-    dataUrl?: string;
-  };
-  styleUsed?: AnswerStyle;
-}
-
-export interface ChatSession {
-  id: string;
-  title: string;
-  createdAt: number;
-  updatedAt: number;
-  messages: ChatMessage[];
-  defaultStyle?: AnswerStyle;
-}
-
-export interface WeakTopic {
-  topic: string;
-  subtopic: string;
-  incorrectCount: number;
-  totalEncountered: number;
-  lastMissedAt: number;
-  suggestedRevision: string;
-}
-
-export type NoteAnalysisMode = 'transcribe' | 'summary' | 'explain' | 'solve_assignment';
-
-export interface ScannedNoteRecord {
-  id: string;
-  title: string;
-  imageDataUrl?: string; // Stored locally only if not in lowDataMode
-  extractedText: string;
-  mode: NoteAnalysisMode;
-  analysisResult: string;
-  timestamp: number;
-}
-
-export interface BEMELineItem {
-  item: string;
-  quantity: string;
-  unitRateNaira: number;
-  totalNaira: number;
-  localSource: string; // e.g. "Ladipo Market", "Alaba Intl", "Local Timber Shed"
-}
-
-export interface FeasibilityMetrics {
-  costScore: number;       // 1 - 100 (100 = very affordable)
-  difficultyScore: number; // 1 - 100 (100 = easiest to construct)
-  impactScore: number;     // 1 - 100 (100 = immense community benefit)
-  sustainability: number;  // 1 - 100 (100 = easy to maintain with local parts)
-  overallScore: number;    // Average
-}
-
-export interface EngineeringSolutionOption {
-  title: string;
-  type: string; // "Mechanical / Gravity", "Hybrid Solar", "Micro-IoT", etc.
-  description: string;
-  pros: string[];
-  cons: string[];
-}
-
-export interface CommunityProblemSolution {
-  id: string;
-  problemTitle: string;
-  localContext: string;
-  stateOrRegion: string; // e.g. "Lagos", "Kano", "Ogun", "Enugu", "Niger Delta"
-  breakdown: string;
-  rootCauses: string[];
-  solutionOptions: EngineeringSolutionOption[];
-  selectedSolutionTitle: string;
-  governingFormulas: string;
-  sampleCalculations: string;
-  materialsList: string[];
-  bemeEstimate: BEMELineItem[];
-  totalEstimatedCostNaira: number;
-  safetyAlerts: string[];
-  feasibility: FeasibilityMetrics;
-  buildPlanSteps: string[];
-  createdAt: number;
-  upvotes: number;
-  hasUpvoted?: boolean;
-  authorId?: string;
-  authorName: string;
-  authorUniversity: string;
-  field?: EngineeringField;
-  isPublishedToLibrary: boolean;
-  upvoters?: string[];
-  reportCount?: number;
-  isFlagged?: boolean;
-  updatedAt?: number;
-}
-
-export interface PortfolioCaseStudy {
-  id: string;
-  problemLabId?: string;
-  title: string;
-  authorName: string;
-  university: string;
-  department: string;
-  level: string; // "200L", "300L", "400L (SIWES)", "500L (Final Year)"
-  executiveSummary: string;
-  problemStatement: string;
-  technicalMethodology: string;
-  mathematicalValidation: string;
-  bemeCostSummaryNaira: number;
-  safetyAndEthics: string;
-  resultsAndImpact: string;
-  lessonsLearned: string[];
-  skillsDemonstrated: string[];
-  createdAt: number;
-}
-
-export interface UserProgress {
-  studyStreakDays: number;
-  lastActiveDate: string; // YYYY-MM-DD
-  topicsMastered: string[];
-  cbtQuizzesTaken: number;
-  totalCbtQuestionsAnswered: number;
-  totalCbtCorrect: number;
-  projectsCompleted: number;
-  skillsEarned: string[];
-  historyScores: { date: string; scorePercent: number; topic: string }[];
-}
-
-export interface AppSettings {
-  lowDataMode: boolean; // Shortens prompts, avoids saving heavy image blobs
-  studentName: string;
-  university: string;
-  department: string;
-  level: string;
-}
-
-export type MessageCategory = 'Bug' | 'Account problem' | 'Question' | 'Suggestion' | 'Other';
-export type MessageStatus = 'New' | 'In progress' | 'Resolved';
-
-export interface SupportMessage {
-  id: string;
-  userId: string;
-  name: string;
+export interface UserPrivate {
+  uid: string;
   email: string;
-  category: MessageCategory;
-  message: string;
-  screenshotUrl?: string;
-  screenshotBase64?: string;
-  device?: string;
-  browser?: string;
-  page?: string;
-  metadata?: {
-    device?: string;
-    browser?: string;
-    page?: string;
-  };
-  status: MessageStatus;
-  createdAt: number;
-  updatedAt: number;
-  adminReply?: string;
-  repliedAt?: number;
+  role: 'student' | 'admin';
+  referredBy?: string;
+  verificationStatus?: 'none' | 'pending' | 'approved' | 'rejected';
+  blockedUids?: string[];
+  mutedUids?: string[];
+  bookmarkedPostIds?: string[];
+  rsvpEventIds?: string[];
+  streakCount?: number;
+  lastStudyDate?: string;
+  totalQuestionsAnswered?: number;
+  totalCorrectAnswers?: number;
+  examDate?: string;
+  examTitle?: string;
+  preferredTutorStyle?: TutorMode;
+  siwesProfile?: SiwesStudentProfile;
+  onboarded: boolean;
+  createdAt: string;
+  updatedAt?: string;
 }
 
-export type CommunityCategory = 
-  | 'SWEP & SIWES Projects'
-  | 'Past Questions & Solved Derivations'
-  | 'Hardware, IoT & Tech Hacks'
-  | 'Course Advice & Exam Tips'
-  | 'Campus Engineering Gist';
+export interface StudentProfile {
+  uid: string;
+  fullName: string;
+  username: string;
+  university: string;
+  universityShort?: string;
+  discipline: string;
+  level: EngineeringLevel;
+  bio?: string;
+  website?: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  isNigerianStudent: boolean;
+  verifiedStudent: boolean;
+  starsReceived: number;
+  referralsCount: number;
+  followersCount: number;
+  followingCount: number;
+  role?: 'student' | 'admin';
+  joinedAt: string;
+  updatedAt?: string;
+}
 
-export interface PostComment {
+export interface LinkPreview {
+  url: string;
+  domain: string;
+  title: string;
+}
+
+export interface QuotePostSummary {
   id: string;
-  postId: string;
-  authorId: string;
   authorName: string;
-  authorUniversity: string;
-  authorDepartment: string;
-  authorLevel: string;
+  authorUsername: string;
+  authorUniversity?: string;
   content: string;
-  createdAt: number;
 }
 
 export interface CommunityPost {
   id: string;
   authorId: string;
   authorName: string;
-  authorEmail: string;
-  authorUniversity: string;
-  authorDepartment: string;
-  authorLevel: string;
-  title: string;
-  category: CommunityCategory;
+  authorUsername: string;
+  authorAvatar?: string;
+  authorUniversity?: string;
+  authorDiscipline?: string;
+  authorVerified?: boolean;
   content: string;
-  tags: string[];
-  imageUrl?: string;
-  upvotesCount: number;
-  upvotedBy: string[];
-  commentsCount: number;
-  createdAt: number;
-  updatedAt: number;
+  images?: string[];
+  hashtags?: string[];
+  mentions?: string[];
+  linkPreview?: LinkPreview;
+  roomId?: string;
+  repostOfId?: string;
+  quotePost?: QuotePostSummary;
+  starsCount: number;
+  repliesCount: number;
+  repostsCount: number;
+  visibility: 'public' | 'hidden';
+  createdAt: string;
+  updatedAt?: string;
+  isSeed?: boolean;
 }
 
+export interface PostReply {
+  id: string;
+  postId: string;
+  authorId: string;
+  authorName: string;
+  authorUsername: string;
+  authorAvatar?: string;
+  authorVerified?: boolean;
+  content: string;
+  createdAt: string;
+}
+
+export interface AppNotification {
+  id: string;
+  recipientUid: string;
+  actorUid: string;
+  actorName: string;
+  actorUsername: string;
+  type: 'star' | 'reply' | 'follow' | 'mention' | 'repost' | 'invite' | 'verified';
+  postId?: string;
+  preview?: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface Conversation {
+  id: string;
+  participants: string[];
+  participantProfiles?: Record<
+    string,
+    {
+      fullName: string;
+      username: string;
+      avatarUrl?: string;
+      universityShort?: string;
+    }
+  >;
+  lastMessage?: string;
+  lastSenderUid?: string;
+  updatedAt: string;
+}
+
+export interface DirectMessage {
+  id: string;
+  senderUid: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface CommunityRoom {
+  id: string;
+  name: string;
+  slug: string;
+  category: 'discipline' | 'university' | 'project';
+  university?: string;
+  discipline?: string;
+  description: string;
+  membersCount: number;
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface ModerationReport {
+  id: string;
+  reporterUid: string;
+  targetType: 'post' | 'user' | 'tutor_answer' | 'cbt_question' | 'siwes_placement';
+  targetId: string;
+  reason: string;
+  status: 'open' | 'resolved' | 'dismissed';
+  createdAt: string;
+}
+
+export interface VerificationRequest {
+  id: string;
+  uid: string;
+  fullName: string;
+  username: string;
+  university: string;
+  method: 'school_email' | 'student_id';
+  schoolEmail?: string;
+  idPhotoUrl?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+export interface InviteReferral {
+  id: string;
+  inviterUid: string;
+  inviterUsername: string;
+  inviteeUid: string;
+  inviteeName?: string;
+  inviteeUsername?: string;
+  createdAt: string;
+}
+
+export type CmsContentType = 'blog' | 'event' | 'resource' | 'announcement' | 'featured';
+
+export interface CmsContent {
+  id: string;
+  type: CmsContentType;
+  title: string;
+  slug: string;
+  summary: string;
+  body?: string;
+  coverImage?: string;
+  category?: string;
+  university?: string;
+  discipline?: string;
+  level?: string;
+  eventDate?: string;
+  eventLocation?: string;
+  resourceUrl?: string;
+  authorName?: string;
+  status: 'draft' | 'scheduled' | 'published';
+  publishAt?: string;
+  createdAt: string;
+  updatedAt?: string;
+  isSeed?: boolean;
+}
+
+// ===== AI TUTOR TYPES =====
+export interface TutorMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  mode?: TutorMode;
+  createdAt: string;
+}
+
+export interface TutorSession {
+  id: string;
+  uid: string;
+  title: string;
+  courseCode: string;
+  discipline: string;
+  level: string;
+  mode: TutorMode;
+  messages: TutorMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+// ===== NOTES EXPLAINER TYPES =====
+export interface NoteSection {
+  heading: string;
+  explanation: string;
+  sourceRef: string;
+}
+
+export interface NoteGlossaryItem {
+  term: string;
+  definition: string;
+}
+
+export interface NoteFormulaItem {
+  name: string;
+  formula: string;
+  variables: string;
+}
+
+export interface NoteExamQuestion {
+  question: string;
+  keyPoints: string;
+}
+
+export interface NoteFlashcard {
+  front: string;
+  back: string;
+}
+
+export interface StudyNote {
+  id: string;
+  uid: string;
+  title: string;
+  courseCode: string;
+  fileType: 'pdf' | 'docx' | 'pptx' | 'image' | 'text' | 'tutor_saved';
+  fileName?: string;
+  storagePath?: string;
+  fileUrl?: string;
+  summary: string;
+  sections: NoteSection[];
+  glossary: NoteGlossaryItem[];
+  formulas: NoteFormulaItem[];
+  examQuestions: NoteExamQuestion[];
+  flashcards: NoteFlashcard[];
+  rawTextExcerpt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface NoteChunk {
+  id: string;
+  uid: string;
+  noteId: string;
+  index: number;
+  label: string;
+  text: string;
+}
+
+// ===== COURSES & CBT TYPES =====
+export interface EngineeringCourse {
+  id: string;
+  code: string;
+  title: string;
+  discipline: string;
+  level: EngineeringLevel;
+  semester: 'First' | 'Second';
+  units: number;
+  summary: string;
+  topics: string[];
+  isSeed?: boolean;
+}
+
+export type CbtQuestionType = 'mcq' | 'true_false' | 'numerical' | 'short';
+
+export interface CbtQuestion {
+  id: string;
+  type: CbtQuestionType;
+  topic: string;
+  difficulty: 'easy' | 'medium' | 'hard';
+  question: string;
+  options: string[];
+  correctAnswer: string;
+  unit?: string;
+  explanation: string;
+  wrongOptionNotes?: string;
+}
+
+export interface CbtSet {
+  id: string;
+  title: string;
+  courseCode: string;
+  discipline: string;
+  level: string;
+  source: 'admin' | 'student' | 'ai';
+  difficulty: 'easy' | 'medium' | 'hard' | 'mixed';
+  timeLimitMinutes: number;
+  questions: CbtQuestion[];
+  createdBy: string;
+  creatorName?: string;
+  status: 'published' | 'draft';
+  createdAt: string;
+  isSeed?: boolean;
+}
+
+export interface CbtAttempt {
+  id: string;
+  uid: string;
+  setId: string;
+  setTitle: string;
+  courseCode: string;
+  mode: 'practice' | 'exam';
+  scorePercent: number;
+  correctCount: number;
+  totalQuestions: number;
+  durationSeconds: number;
+  topicBreakdown: Record<string, { correct: number; total: number }>;
+  weakTopics: string[];
+  createdAt: string;
+}
+
+// ===== SIWES HUB TYPES =====
+export interface SiwesPlacement {
+  id: string;
+  companyName: string;
+  industry: string;
+  disciplines: string[];
+  state: string;
+  city: string;
+  lat: number;
+  lng: number;
+  companySize: 'Startup' | 'Mid-size' | 'Enterprise' | 'Government / Parastatal';
+  stipend: 'Paid' | 'Unpaid' | 'Varies';
+  accommodation: boolean;
+  officialUrl: string;
+  verifyBeforeApplying: boolean;
+  summary: string;
+  typicalRoles: string[];
+  applicationWindow?: string;
+  status: 'approved' | 'pending';
+  submittedBy: string;
+  submittedByName?: string;
+  createdAt: string;
+  isSeed?: boolean;
+}
+
+export interface SiwesReview {
+  id: string;
+  placementId: string;
+  authorId: string;
+  authorName: string;
+  authorUniversity: string;
+  authorDiscipline: string;
+  year: string;
+  supervision: number;
+  learning: number;
+  stipend: number;
+  safety: number;
+  comment: string;
+  createdAt: string;
+}
+
+export type SiwesAppStatus = 'Saved' | 'Applied' | 'Interview' | 'Offer' | 'Rejected';
+
+export interface SiwesApplication {
+  id: string;
+  uid: string;
+  placementId?: string;
+  companyName: string;
+  state: string;
+  role: string;
+  status: SiwesAppStatus;
+  reminderDate?: string;
+  notes?: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface LogbookEntry {
+  id: string;
+  uid: string;
+  entryDate: string;
+  weekNumber: number;
+  department: string;
+  rawActivity: string;
+  polishedEntry?: string;
+  skillsUsed?: string[];
+  supervisorNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function getReputationTier(stars: number): {
+  tier: ReputationTier;
+  nextAt: number | null;
+  min: number;
+} {
+  if (stars >= 250) return { tier: 'Chief', nextAt: null, min: 250 };
+  if (stars >= 75) return { tier: 'Engineer', nextAt: 250, min: 75 };
+  if (stars >= 20) return { tier: 'Builder', nextAt: 75, min: 20 };
+  return { tier: 'Rookie', nextAt: 20, min: 0 };
+}
+
+export function getConnectorTier(invites: number): {
+  tier: ConnectorTier;
+  milestone: number | null;
+} {
+  if (invites >= 25) return { tier: 'Chief Connector', milestone: null };
+  if (invites >= 10) return { tier: 'Connector II', milestone: 25 };
+  if (invites >= 5) return { tier: 'Connector I', milestone: 10 };
+  return { tier: 'None', milestone: 5 };
+}

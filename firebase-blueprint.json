@@ -1,255 +1,304 @@
 {
   "entities": {
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "User profile, academic info, study streak tracking, and preferences",
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private account record containing isolated PII, bookmarks, moderation lists, and role.",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "email": { "type": "string" },
-        "displayName": { "type": "string" },
-        "university": { "type": "string" },
-        "department": { "type": "string" },
-        "level": { "type": "string" },
-        "courses": { "type": "array" },
-        "onboardingCompleted": { "type": "boolean" },
-        "lowDataMode": { "type": "boolean" },
-        "theme": { "type": "string" },
-        "studyStreakDays": { "type": "number" },
-        "lastActiveDate": { "type": "string" },
-        "todaySessionsCount": { "type": "number" },
-        "totalStudySessions": { "type": "number" },
-        "activeStudyDates": { "type": "array" },
-        "topicsMastered": { "type": "array" },
-        "skillsEarned": { "type": "array" },
-        "createdAt": { "type": "number" },
-        "updatedAt": { "type": "number" }
+        "uid": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "role": { "type": "string", "enum": ["student", "admin"] },
+        "referredBy": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "blockedUids": { "type": "array" },
+        "mutedUids": { "type": "array" },
+        "bookmarkedPostIds": { "type": "array" },
+        "rsvpEventIds": { "type": "array" },
+        "onboarded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "email", "onboardingCompleted"]
+      "required": ["uid", "email", "role", "onboarded", "createdAt"]
     },
-    "TutorSession": {
-      "title": "TutorSession",
-      "description": "One-on-one baby-step engineering tutor session",
+    "StudentProfile": {
+      "title": "StudentProfile",
+      "description": "Public profile for a Nigerian engineering student.",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "userId": { "type": "string" },
-        "topic": { "type": "string" },
-        "course": { "type": "string" },
-        "steps": { "type": "array" },
-        "currentStepIndex": { "type": "number" },
-        "createdAt": { "type": "number" },
-        "updatedAt": { "type": "number" }
+        "uid": { "type": "string" },
+        "fullName": { "type": "string", "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 30 },
+        "university": { "type": "string", "maxLength": 140 },
+        "universityShort": { "type": "string", "maxLength": 30 },
+        "discipline": { "type": "string", "maxLength": 80 },
+        "level": { "type": "string", "enum": ["100L", "200L", "300L", "400L", "500L", "Graduate"] },
+        "bio": { "type": "string", "maxLength": 240 },
+        "website": { "type": "string", "maxLength": 200 },
+        "avatarUrl": { "type": "string", "maxLength": 600 },
+        "bannerUrl": { "type": "string", "maxLength": 600 },
+        "isNigerianStudent": { "type": "boolean" },
+        "verifiedStudent": { "type": "boolean" },
+        "starsReceived": { "type": "number" },
+        "referralsCount": { "type": "number" },
+        "followersCount": { "type": "number" },
+        "followingCount": { "type": "number" },
+        "role": { "type": "string", "enum": ["student", "admin"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "userId", "topic", "course"]
+      "required": ["uid", "fullName", "username", "university", "discipline", "level", "isNigerianStudent", "joinedAt"]
     },
-    "CBTRecord": {
-      "title": "CBTRecord",
-      "description": "Completed CBT practice test results",
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Unique lowercase username reservation mapped to a user UID.",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "userId": { "type": "string" },
-        "topic": { "type": "string" },
-        "difficulty": { "type": "string" },
-        "score": { "type": "number" },
-        "totalQuestions": { "type": "number" },
-        "durationSeconds": { "type": "number" },
-        "completedAt": { "type": "number" }
+        "uid": { "type": "string" },
+        "username": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "userId", "topic", "score", "totalQuestions"]
-    },
-    "WeakTopicRecord": {
-      "title": "WeakTopicRecord",
-      "description": "Mistakes recorded from CBT for revision",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "userId": { "type": "string" },
-        "topic": { "type": "string" },
-        "subtopic": { "type": "string" },
-        "incorrectCount": { "type": "number" },
-        "totalEncountered": { "type": "number" },
-        "suggestedRevision": { "type": "string" },
-        "lastMissedAt": { "type": "number" }
-      },
-      "required": ["id", "userId", "topic", "subtopic"]
-    },
-    "ScannedNote": {
-      "title": "ScannedNote",
-      "description": "Saved handwritten or printed note transcription",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "userId": { "type": "string" },
-        "title": { "type": "string" },
-        "extractedText": { "type": "string" },
-        "mode": { "type": "string" },
-        "timestamp": { "type": "number" }
-      },
-      "required": ["id", "userId", "title", "extractedText"]
-    },
-    "PortfolioCaseStudy": {
-      "title": "PortfolioCaseStudy",
-      "description": "Professional engineering case study export",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "userId": { "type": "string" },
-        "title": { "type": "string" },
-        "authorName": { "type": "string" },
-        "university": { "type": "string" },
-        "department": { "type": "string" },
-        "level": { "type": "string" },
-        "executiveSummary": { "type": "string" },
-        "problemStatement": { "type": "string" },
-        "technicalMethodology": { "type": "string" },
-        "mathematicalValidation": { "type": "string" },
-        "bemeCostSummaryNaira": { "type": "number" },
-        "safetyAndEthics": { "type": "string" },
-        "resultsAndImpact": { "type": "string" },
-        "lessonsLearned": { "type": "array" },
-        "skillsDemonstrated": { "type": "array" },
-        "createdAt": { "type": "number" }
-      },
-      "required": ["id", "userId", "title", "executiveSummary"]
-    },
-    "CommunitySolution": {
-      "title": "CommunitySolution",
-      "description": "Public engineering solution blueprint for local challenges",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "authorId": { "type": "string" },
-        "authorName": { "type": "string" },
-        "authorUniversity": { "type": "string" },
-        "problemTitle": { "type": "string" },
-        "localContext": { "type": "string" },
-        "stateOrRegion": { "type": "string" },
-        "field": { "type": "string" },
-        "breakdown": { "type": "string" },
-        "rootCauses": { "type": "array" },
-        "solutionOptions": { "type": "array" },
-        "selectedSolutionTitle": { "type": "string" },
-        "governingFormulas": { "type": "string" },
-        "sampleCalculations": { "type": "string" },
-        "materialsList": { "type": "array" },
-        "bemeEstimate": { "type": "array" },
-        "totalEstimatedCostNaira": { "type": "number" },
-        "safetyAlerts": { "type": "array" },
-        "feasibility": { "type": "object" },
-        "buildPlanSteps": { "type": "array" },
-        "upvotes": { "type": "number" },
-        "upvoters": { "type": "array" },
-        "reportCount": { "type": "number" },
-        "isFlagged": { "type": "boolean" },
-        "createdAt": { "type": "number" },
-        "updatedAt": { "type": "number" }
-      },
-      "required": ["id", "authorId", "problemTitle", "selectedSolutionTitle"]
-    },
-    "SupportMessage": {
-      "title": "SupportMessage",
-      "description": "Student support requests and admin replies",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string" },
-        "userId": { "type": "string" },
-        "userEmail": { "type": "string" },
-        "userName": { "type": "string" },
-        "category": { "type": "string" },
-        "subject": { "type": "string" },
-        "message": { "type": "string" },
-        "status": { "type": "string" },
-        "adminReply": { "type": "string" },
-        "repliedAt": { "type": "number" },
-        "createdAt": { "type": "number" }
-      },
-      "required": ["id", "userId", "subject", "message"]
+      "required": ["uid", "username", "createdAt"]
     },
     "CommunityPost": {
       "title": "CommunityPost",
-      "description": "Student forum discussion post or engineering build showcase",
+      "description": "Short-form community post with optional photos, hashtags, mentions, quote, or room link.",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
         "authorId": { "type": "string" },
-        "authorName": { "type": "string" },
-        "authorEmail": { "type": "string" },
-        "authorUniversity": { "type": "string" },
-        "authorDepartment": { "type": "string" },
-        "authorLevel": { "type": "string" },
-        "title": { "type": "string" },
-        "category": { "type": "string" },
-        "content": { "type": "string" },
-        "tags": { "type": "array" },
-        "imageUrl": { "type": "string" },
-        "upvotesCount": { "type": "number" },
-        "upvotedBy": { "type": "array" },
-        "commentsCount": { "type": "number" },
-        "createdAt": { "type": "number" },
-        "updatedAt": { "type": "number" }
+        "authorName": { "type": "string", "maxLength": 80 },
+        "authorUsername": { "type": "string", "maxLength": 30 },
+        "authorAvatar": { "type": "string", "maxLength": 600 },
+        "authorUniversity": { "type": "string", "maxLength": 60 },
+        "authorDiscipline": { "type": "string", "maxLength": 80 },
+        "authorVerified": { "type": "boolean" },
+        "content": { "type": "string", "maxLength": 500 },
+        "images": { "type": "array" },
+        "hashtags": { "type": "array" },
+        "mentions": { "type": "array" },
+        "linkPreview": { "type": "object" },
+        "roomId": { "type": "string" },
+        "repostOfId": { "type": "string" },
+        "quotePost": { "type": "object" },
+        "starsCount": { "type": "number" },
+        "repliesCount": { "type": "number" },
+        "repostsCount": { "type": "number" },
+        "visibility": { "type": "string", "enum": ["public", "hidden"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "authorId", "title", "content"]
+      "required": ["authorId", "authorName", "authorUsername", "content", "starsCount", "repliesCount", "repostsCount", "visibility", "createdAt"]
     },
-    "PostComment": {
-      "title": "PostComment",
-      "description": "Student comment reply on a community post",
+    "PostReply": {
+      "title": "PostReply",
+      "description": "Threaded reply to a community post.",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
         "postId": { "type": "string" },
         "authorId": { "type": "string" },
-        "authorName": { "type": "string" },
-        "authorUniversity": { "type": "string" },
-        "authorDepartment": { "type": "string" },
-        "authorLevel": { "type": "string" },
-        "content": { "type": "string" },
-        "createdAt": { "type": "number" }
+        "authorName": { "type": "string", "maxLength": 80 },
+        "authorUsername": { "type": "string", "maxLength": 30 },
+        "authorAvatar": { "type": "string", "maxLength": 600 },
+        "authorVerified": { "type": "boolean" },
+        "content": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "postId", "authorId", "content"]
+      "required": ["postId", "authorId", "authorName", "authorUsername", "content", "createdAt"]
+    },
+    "PostStar": {
+      "title": "PostStar",
+      "description": "Deterministic star record linking a user to a post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string" },
+        "userId": { "type": "string" },
+        "postAuthorId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "userId", "createdAt"]
+    },
+    "FollowEdge": {
+      "title": "FollowEdge",
+      "description": "Directed follow relationship between two students.",
+      "type": "object",
+      "properties": {
+        "followerUid": { "type": "string" },
+        "followingUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerUid", "followingUid", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User notification for stars, replies, follows, mentions, or invites.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string", "maxLength": 80 },
+        "actorUsername": { "type": "string", "maxLength": 30 },
+        "type": { "type": "string", "enum": ["star", "reply", "follow", "mention", "repost", "invite", "verified"] },
+        "postId": { "type": "string" },
+        "preview": { "type": "string", "maxLength": 180 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "actorUid", "actorName", "actorUsername", "type", "read", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct message thread between two mutual followers.",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array" },
+        "participantProfiles": { "type": "object" },
+        "lastMessage": { "type": "string", "maxLength": 300 },
+        "lastSenderUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participants", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Message within a direct message conversation.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string" },
+        "text": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "text", "createdAt"]
+    },
+    "CommunityRoom": {
+      "title": "CommunityRoom",
+      "description": "University or discipline-specific engineering room.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "slug": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "enum": ["discipline", "university", "project"] },
+        "university": { "type": "string", "maxLength": 80 },
+        "discipline": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 260 },
+        "membersCount": { "type": "number" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "category", "description", "membersCount", "createdBy", "createdAt"]
+    },
+    "ModerationReport": {
+      "title": "ModerationReport",
+      "description": "User-submitted report for community moderation review.",
+      "type": "object",
+      "properties": {
+        "reporterUid": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["post", "user"] },
+        "targetId": { "type": "string" },
+        "reason": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterUid", "targetType", "targetId", "reason", "status", "createdAt"]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "Student verification submission via school email or student ID photo.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "fullName": { "type": "string", "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 30 },
+        "university": { "type": "string", "maxLength": 140 },
+        "method": { "type": "string", "enum": ["school_email", "student_id"] },
+        "schoolEmail": { "type": "string", "maxLength": 140 },
+        "idPhotoUrl": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "username", "university", "method", "status", "createdAt"]
+    },
+    "InviteReferral": {
+      "title": "InviteReferral",
+      "description": "Referral record crediting an inviter when a referred student signs up.",
+      "type": "object",
+      "properties": {
+        "inviterUid": { "type": "string" },
+        "inviterUsername": { "type": "string", "maxLength": 30 },
+        "inviteeUid": { "type": "string" },
+        "inviteeName": { "type": "string", "maxLength": 80 },
+        "inviteeUsername": { "type": "string", "maxLength": 30 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviterUid", "inviterUsername", "inviteeUid", "createdAt"]
+    },
+    "CmsContent": {
+      "title": "CmsContent",
+      "description": "Admin-managed blog posts, events, resources, announcements, and homepage featured items.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["blog", "event", "resource", "announcement", "featured"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "slug": { "type": "string", "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "body": { "type": "string", "maxLength": 20000 },
+        "coverImage": { "type": "string", "maxLength": 600 },
+        "category": { "type": "string", "maxLength": 80 },
+        "university": { "type": "string", "maxLength": 100 },
+        "discipline": { "type": "string", "maxLength": 80 },
+        "level": { "type": "string", "maxLength": 30 },
+        "eventDate": { "type": "string", "maxLength": 60 },
+        "eventLocation": { "type": "string", "maxLength": 140 },
+        "resourceUrl": { "type": "string", "maxLength": 500 },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["draft", "scheduled", "published"] },
+        "publishAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "title", "slug", "summary", "status", "createdAt"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Public contact form inquiry.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email" },
+        "university": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["new", "replied"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "email", "subject", "message", "status", "createdAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": "UserProfile",
-      "description": "Private user profile and academic preferences"
-    },
-    "/users/{userId}/tutor_sessions/{sessionId}": {
-      "schema": "TutorSession",
-      "description": "Private user tutor sessions"
-    },
-    "/users/{userId}/cbt_quizzes/{quizId}": {
-      "schema": "CBTRecord",
-      "description": "Private user CBT quiz history"
-    },
-    "/users/{userId}/weak_topics/{topicId}": {
-      "schema": "WeakTopicRecord",
-      "description": "Private weak topics identified for the student"
-    },
-    "/users/{userId}/scanned_notes/{noteId}": {
-      "schema": "ScannedNote",
-      "description": "Private student scanned documents"
-    },
-    "/users/{userId}/portfolio/{studyId}": {
-      "schema": "PortfolioCaseStudy",
-      "description": "Private student case study portfolio"
-    },
-    "/solutions_library/{solutionId}": {
-      "schema": "CommunitySolution",
-      "description": "Public community engineering solutions library"
-    },
-    "/messages/{messageId}": {
-      "schema": "SupportMessage",
-      "description": "Student support messages and admin responses"
-    },
-    "/community_posts/{postId}": {
-      "schema": "CommunityPost",
-      "description": "Public student community posts"
-    },
-    "/community_posts/{postId}/comments/{commentId}": {
-      "schema": "PostComment",
-      "description": "Public comments on community posts"
-    }
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserPrivate" }, "description": "Private user data isolated by UID." },
+    "/profiles/{uid}": { "schema": { "$ref": "#/entities/StudentProfile" }, "description": "Public engineering student profiles." },
+    "/usernames/{username}": { "schema": { "$ref": "#/entities/UsernameClaim" }, "description": "Unique lowercase username lookup table." },
+    "/posts/{postId}": { "schema": { "$ref": "#/entities/CommunityPost" }, "description": "Community posts feed." },
+    "/posts/{postId}/replies/{replyId}": { "schema": { "$ref": "#/entities/PostReply" }, "description": "Replies on a post." },
+    "/stars/{starId}": { "schema": { "$ref": "#/entities/PostStar" }, "description": "Post star interactions." },
+    "/follows/{followId}": { "schema": { "$ref": "#/entities/FollowEdge" }, "description": "Student follow graph." },
+    "/notifications/{notifId}": { "schema": { "$ref": "#/entities/Notification" }, "description": "User activity notifications." },
+    "/conversations/{convId}": { "schema": { "$ref": "#/entities/Conversation" }, "description": "Mutual-follower DM threads." },
+    "/conversations/{convId}/messages/{msgId}": { "schema": { "$ref": "#/entities/DirectMessage" }, "description": "DM thread messages." },
+    "/rooms/{roomId}": { "schema": { "$ref": "#/entities/CommunityRoom" }, "description": "Discipline and university rooms." },
+    "/reports/{reportId}": { "schema": { "$ref": "#/entities/ModerationReport" }, "description": "Admin moderation queue." },
+    "/verification_requests/{reqId}": { "schema": { "$ref": "#/entities/VerificationRequest" }, "description": "Verified student requests." },
+    "/invites/{inviteId}": { "schema": { "$ref": "#/entities/InviteReferral" }, "description": "Student referral tracking." },
+    "/cms_content/{docId}": { "schema": { "$ref": "#/entities/CmsContent" }, "description": "Admin CMS entries." },
+    "/contact_messages/{msgId}": { "schema": { "$ref": "#/entities/ContactMessage" }, "description": "Contact form messages." },
+    "/tutorSessions/{sessionId}": { "schema": { "type": "object" }, "description": "Private student Engi AI Tutor sessions organized by course." },
+    "/notes/{noteId}": { "schema": { "type": "object" }, "description": "Private student uploaded notes, summaries, glossary, formulas, and flashcards." },
+    "/noteChunks/{chunkId}": { "schema": { "type": "object" }, "description": "Private chunked text segments for document Q&A." },
+    "/courses/{courseId}": { "schema": { "type": "object" }, "description": "Nigerian engineering course catalog." },
+    "/cbtSets/{setId}": { "schema": { "type": "object" }, "description": "Curated and student-created CBT practice sets." },
+    "/cbtQuestions/{questionId}": { "schema": { "type": "object" }, "description": "Individual curated CBT bank questions." },
+    "/cbtAttempts/{attemptId}": { "schema": { "type": "object" }, "description": "Private student CBT attempt scores and weak-topic analytics." },
+    "/siwesPlacements/{placementId}": { "schema": { "type": "object" }, "description": "Curated and admin-approved Nigerian SIWES placements." },
+    "/siwesReviews/{reviewId}": { "schema": { "type": "object" }, "description": "Student SIWES reviews and ratings." },
+    "/siwesApplications/{appId}": { "schema": { "type": "object" }, "description": "Private student SIWES application tracker." },
+    "/logbookEntries/{entryId}": { "schema": { "type": "object" }, "description": "Private student SIWES daily/weekly logbook entries." }
   }
 }

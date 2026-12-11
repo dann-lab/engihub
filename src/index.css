@@ -1,140 +1,111 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+  --font-sans: 'DM Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --color-paper-50: #F7F6F2;
+  --color-paper-100: #F1EFE9;
+  --color-paper-200: #E4E0D5;
+  --color-paper-300: #CFC9B8;
+  --color-paper-400: #A39D8E;
+
+  --color-ink-400: #7B8698;
+  --color-ink-500: #64748B;
+  --color-ink-600: #475569;
+  --color-ink-700: #334155;
+  --color-ink-800: #1E293B;
+  --color-ink-900: #151B23;
+  --color-ink-950: #0D1117;
+
+  --color-signal-400: #FB7A29;
+  --color-signal-500: #E85D04;
+  --color-signal-600: #D15203;
+  --color-signal-700: #B44503;
+}
 
 @layer base {
-  :root {
-    --font-serif: 'Fraunces', Georgia, serif;
-    --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
-    --font-mono: 'JetBrains Mono', Menlo, monospace;
-    color-scheme: dark;
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: auto;
   }
 
-  html.light {
-    color-scheme: light;
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid #E85D04;
+    outline-offset: 2px;
   }
 }
 
-body {
-  font-family: var(--font-sans);
-  min-height: 100vh;
-  margin: 0;
-  padding: 0;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+/* Blueprint drafting grid */
+.blueprint-grid {
+  background-size: 32px 32px;
+  background-image:
+    linear-gradient(to right, rgba(13, 17, 23, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(13, 17, 23, 0.055) 1px, transparent 1px);
 }
 
-/* Headings: Friendly, readable serif */
-h1, h2, h3, h4, .font-serif {
-  font-family: var(--font-serif);
-  letter-spacing: -0.015em;
+.dark .blueprint-grid {
+  background-image:
+    linear-gradient(to right, rgba(247, 246, 242, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(247, 246, 242, 0.045) 1px, transparent 1px);
 }
 
-/* Formulas, numbers, timestamps and code */
-code, pre, .font-mono {
-  font-family: var(--font-mono);
-  font-feature-settings: "tnum" 1;
+/* Smooth GPU marquee */
+@keyframes nigine-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
 }
 
-/* Nigerian campus paper shadow utilities */
-.paper-shadow-sm {
-  box-shadow: 0 1px 3px rgba(20, 46, 34, 0.05);
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: nigine-marquee 34s linear infinite;
 }
 
-.paper-shadow-md {
-  box-shadow: 0 3px 10px rgba(20, 46, 34, 0.06), 0 1px 2px rgba(20, 46, 34, 0.04);
+.animate-marquee:hover {
+  animation-play-state: paused;
 }
 
-.paper-shadow-lg {
-  box-shadow: 0 8px 20px rgba(20, 46, 34, 0.08), 0 2px 4px rgba(20, 46, 34, 0.04);
+@media (prefers-reduced-motion: reduce) {
+  .animate-marquee {
+    animation: none;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
-.dark .paper-shadow-sm {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
-}
-
-.dark .paper-shadow-md {
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
-}
-
-.dark .paper-shadow-lg {
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
-}
-
-/* Quiet campus scrollbar */
+/* Scrollbar refinement */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
-  background: #234436;
+  background: rgba(148, 163, 184, 0.35);
   border-radius: 4px;
 }
-.light ::-webkit-scrollbar-thumb {
-  background: #D8D0C0;
-  border-radius: 4px;
-}
-.light ::-webkit-scrollbar-thumb:hover {
-  background: #C2B7A2;
-}
 
-/* KaTeX tweaks: Clean mathematical presentation */
-.katex-display {
-  margin: 0.85em 0 !important;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: 0.75rem 1rem;
-  background: rgba(22, 44, 35, 0.4);
-  border: 1px solid rgba(45, 106, 79, 0.25);
-  border-radius: 8px;
-}
-.light .katex-display {
-  background: #F4EFE6;
-  border: 1px solid #E8E1D3;
-}
-.katex {
-  font-size: 1.05em;
-  color: inherit;
-}
-
-/* Quiet confetti celebratory effect */
-@keyframes quietFall {
-  0% {
-    transform: translateY(-20px) rotate(0deg);
-    opacity: 1;
-  }
-  80% {
-    opacity: 0.9;
-  }
-  100% {
-    transform: translateY(120px) rotate(180deg);
-    opacity: 0;
-  }
-}
-
-.animate-quiet-confetti {
-  animation: quietFall 1.8s cubic-bezier(0.25, 1, 0.5, 1) forwards;
-}
-
-/* Touch targets >= 44px */
-.tap-target-base {
-  min-height: 44px;
-  min-width: 44px;
-}
-
-/* Print styles for Portfolio white-paper export */
-@media print {
-  body {
-    background: #ffffff !important;
-    color: #142E22 !important;
-  }
-  .no-print {
-    display: none !important;
-  }
-  .print-page {
-    box-shadow: none !important;
-    border: none !important;
-    page-break-after: always;
-  }
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(232, 93, 4, 0.65);
 }

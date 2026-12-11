@@ -1,253 +1,131 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
+import React, { Suspense, lazy } from 'react';
+import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ThemeProvider } from './context/ThemeContext';
+import { ToastProvider } from './context/ToastContext';
+import { AuthProvider } from './context/AuthContext';
+import { SmoothScrollProvider } from './components/ui/SmoothScrollProvider';
+import { ErrorBoundary } from './components/ui/ErrorBoundary';
+import { CustomCursor } from './components/ui/CustomCursor';
+import { OfflineIndicator } from './components/ui/OfflineIndicator';
+import { Navbar } from './components/layout/Navbar';
+import { Footer } from './components/layout/Footer';
+import { MobileBottomNav } from './components/layout/MobileBottomNav';
 
-import React, { useState, useEffect } from 'react';
-import { AuthProvider, useAuth } from './context/AuthContext';
-import { LandingPage } from './components/landing/LandingPage';
-import { AuthModal } from './components/auth/AuthModal';
-import { OnboardingModal } from './components/auth/OnboardingModal';
-import { Sidebar } from './components/navigation/Sidebar';
-import { MobileHeader } from './components/navigation/MobileHeader';
-import { BottomTabBar } from './components/navigation/BottomTabBar';
-import { LearnHub } from './components/modules/LearnHub';
-import { CBTEngine } from './components/modules/CBTEngine';
-import { AskAssistant } from './components/modules/AskAssistant';
-import { ProjectsHub } from './components/modules/ProjectsHub';
-import { MeHub } from './components/modules/MeHub';
-import { HelpContact } from './components/modules/HelpContact';
-import { CommunityHub } from './components/modules/CommunityHub';
-import { AdminView } from './components/modules/AdminView';
-import { Skeleton } from './components/common/Skeleton';
-import { QuietConfetti } from './utils/personality';
-import { CommunityProblemSolution, NavigationModule } from './types';
-import { HelpCircle, Shield } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { CrazyEngineeringParticles } from './components/common/CrazyEngineeringParticles';
+// Eager HomePage for fast first paint; code-split secondary routes for slow networks
+import { HomePage } from './pages/HomePage';
 
-function AppContent() {
-  const { currentUser, userProfile, loading, isAdmin, updateProfileData } = useAuth();
-  const [activeModule, setActiveModule] = useState<NavigationModule>('learn');
-  const [showAuthModal, setShowAuthModal] = useState(false);
-  const [authModalMode, setAuthModalMode] = useState<'signin' | 'signup'>('signin');
-  const [theme, setTheme] = useState<'light' | 'dark'>('dark');
-  const [showConfetti, setShowConfetti] = useState(false);
+const TutorPage = lazy(() => import('./pages/TutorPage'));
+const NotesPage = lazy(() => import('./pages/NotesPage'));
+const CbtPage = lazy(() => import('./pages/CbtPage'));
+const CoursesPage = lazy(() => import('./pages/CoursesPage'));
+const SiwesPage = lazy(() => import('./pages/SiwesPage'));
 
-  // Inter-module bridges
-  const [cbtNotesContext, setCbtNotesContext] = useState('');
-  const [cbtTopicContext, setCbtTopicContext] = useState('');
-  const [incomingProblemForPortfolio, setIncomingProblemForPortfolio] = useState<CommunityProblemSolution | null>(null);
+const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
+const ResourcesPage = lazy(() => import('./pages/ResourcesPage').then((m) => ({ default: m.ResourcesPage })));
+const EventsPage = lazy(() => import('./pages/EventsPage').then((m) => ({ default: m.EventsPage })));
+const BlogPage = lazy(() => import('./pages/BlogPage').then((m) => ({ default: m.BlogPage })));
+const BlogDetailPage = lazy(() => import('./pages/BlogDetailPage').then((m) => ({ default: m.BlogDetailPage })));
+const ContactPage = lazy(() => import('./pages/ContactPage').then((m) => ({ default: m.ContactPage })));
+const AuthPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })));
+const OnboardingPage = lazy(() => import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })));
+const CommunityFeedPage = lazy(() => import('./pages/CommunityFeedPage').then((m) => ({ default: m.CommunityFeedPage })));
+const PostDetailPage = lazy(() => import('./pages/PostDetailPage').then((m) => ({ default: m.PostDetailPage })));
+const RoomsPage = lazy(() => import('./pages/RoomsPage').then((m) => ({ default: m.RoomsPage })));
+const MessagesPage = lazy(() => import('./pages/MessagesPage').then((m) => ({ default: m.MessagesPage })));
+const NotificationsPage = lazy(() => import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
+const BookmarksPage = lazy(() => import('./pages/BookmarksPage').then((m) => ({ default: m.BookmarksPage })));
+const InvitesPage = lazy(() => import('./pages/InvitesPage').then((m) => ({ default: m.InvitesPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
 
-  // Sync theme
-  useEffect(() => {
-    const savedTheme = (localStorage.getItem('engihub_theme') as 'light' | 'dark') || userProfile?.theme || 'dark';
-    setTheme(savedTheme);
-    if (savedTheme === 'light') {
-      document.documentElement.classList.add('light');
-      document.documentElement.classList.remove('dark');
-    } else {
-      document.documentElement.classList.add('dark');
-      document.documentElement.classList.remove('light');
-    }
-  }, [userProfile?.theme]);
+function PageLoader() {
+  return (
+    <div className="min-h-[60vh] flex items-center justify-center">
+      <div className="w-7 h-7 rounded-full border-2 border-slate-300 dark:border-slate-700 border-t-[#E85D04] animate-spin" />
+    </div>
+  );
+}
 
-  const toggleTheme = async () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    localStorage.setItem('engihub_theme', next);
-    if (next === 'light') {
-      document.documentElement.classList.add('light');
-      document.documentElement.classList.remove('dark');
-    } else {
-      document.documentElement.classList.add('dark');
-      document.documentElement.classList.remove('light');
-    }
-    if (userProfile) {
-      await updateProfileData({ theme: next });
-    }
-  };
-
-  const handleOpenAuth = (mode: 'signin' | 'signup' = 'signin') => {
-    setAuthModalMode(mode);
-    setShowAuthModal(true);
-  };
-
-  const handleLaunchCBTWithNotes = (notesText: string, topicName: string) => {
-    setCbtNotesContext(notesText);
-    setCbtTopicContext(topicName);
-    setActiveModule('practice');
-  };
-
-  // Initial Auth Loading Skeleton
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#0B1612] text-[#F6F3EE] flex flex-col justify-center items-center p-6 space-y-4">
-        <div className="max-w-md w-full space-y-3">
-          <span className="font-mono text-xs text-[#C67D0A] dark:text-[#E0A844] uppercase tracking-wider block">
-            EngiHub · Opening Campus Workspace
-          </span>
-          <Skeleton lines={3} />
-        </div>
-      </div>
-    );
-  }
-
-  // Unauthenticated Visitors: Landing page ONLY
-  if (!currentUser) {
-    return (
-      <>
-        <LandingPage onOpenAuth={handleOpenAuth} />
-        <AuthModal
-          isOpen={showAuthModal}
-          onClose={() => setShowAuthModal(false)}
-          initialMode={authModalMode}
-        />
-      </>
-    );
-  }
-
-  // Authenticated: Render Campus Workspace
-  const isLight = theme === 'light';
+function AnimatedRoutes() {
+  const location = useLocation();
+  const hideFooter =
+    location.pathname.startsWith('/community') ||
+    location.pathname.startsWith('/u/') ||
+    location.pathname.startsWith('/tutor');
 
   return (
-    <div className={`min-h-screen flex flex-col md:flex-row ${
-      isLight ? 'bg-[#FDFBF7] text-[#142E22]' : 'bg-[#0B1612] text-[#F6F3EE]'
-    } transition-colors`}>
-      {/* Short onboarding modal for first-time sign-ins */}
-      <OnboardingModal />
-
-      {/* Crazy interactive engineering particles and circuit traces */}
-      <CrazyEngineeringParticles theme={theme} />
-
-      {/* Quiet celebratory confetti on CBT completion or milestones */}
-      {showConfetti && (
-        <QuietConfetti onComplete={() => setShowConfetti(false)} />
-      )}
-
-      {/* Desktop Left Sidebar */}
-      <Sidebar
-        currentTheme={theme}
-        onToggleTheme={toggleTheme}
-        activeModule={activeModule}
-        onSelectModule={setActiveModule}
-      />
-
-      {/* Mobile Top Header */}
-      <MobileHeader
-        currentTheme={theme}
-        onToggleTheme={toggleTheme}
-        activeModule={activeModule}
-        onSelectModule={setActiveModule}
-      />
-
-      {/* Main Workspace Frame */}
-      <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 md:p-8 pb-24 md:pb-12 min-h-screen overflow-y-auto">
+    <div className="min-h-screen flex flex-col bg-[#F7F6F2] text-[#0D1117] dark:bg-[#0D1117] dark:text-[#F7F6F2] transition-colors duration-200">
+      <Navbar />
+      <div className="flex-1">
         <AnimatePresence mode="wait">
           <motion.div
-            key={activeModule}
-            initial={{ opacity: 0, y: 14, scale: 0.995 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.995 }}
-            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            key={location.pathname}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
           >
-            {/* Core Tab 1: Learn (Tutor & Note Scanner) */}
-            {(activeModule === 'learn' || activeModule === 'tutor' || activeModule === 'scanner') && (
-              <LearnHub
-                initialSubTab={activeModule === 'scanner' ? 'scanner' : 'tutor'}
-                onLaunchCBTWithNotes={handleLaunchCBTWithNotes}
-              />
-            )}
+            <Suspense fallback={<PageLoader />}>
+              <Routes location={location}>
+                <Route path="/" element={<HomePage />} />
+                <Route path="/tutor" element={<TutorPage />} />
+                <Route path="/notes" element={<NotesPage />} />
+                <Route path="/cbt" element={<CbtPage />} />
+                <Route path="/courses" element={<CoursesPage />} />
+                <Route path="/siwes" element={<SiwesPage />} />
 
-            {/* Core Tab 2: Practice (CBT Exam Prep) */}
-            {(activeModule === 'practice' || activeModule === 'cbt') && (
-              <CBTEngine
-                initialTopic={cbtTopicContext}
-                notesContext={cbtNotesContext}
-                onComplete={() => setShowConfetti(true)}
-              />
-            )}
+                <Route path="/about" element={<AboutPage />} />
+                <Route path="/resources" element={<ResourcesPage />} />
+                <Route path="/events" element={<EventsPage />} />
+                <Route path="/blog" element={<BlogPage />} />
+                <Route path="/blog/:slug" element={<BlogDetailPage />} />
+                <Route path="/contact" element={<ContactPage />} />
 
-            {/* Core Tab 3: Ask (AI Study Companion) */}
-            {activeModule === 'ask' && (
-              <AskAssistant />
-            )}
+                <Route path="/auth" element={<AuthPage />} />
+                <Route path="/signup" element={<AuthPage />} />
+                <Route path="/onboarding" element={<OnboardingPage />} />
 
-            {/* Core Tab 4: Projects (Problem Lab & Portfolio) */}
-            {(activeModule === 'projects' || activeModule === 'problem-lab' || activeModule === 'portfolio') && (
-              <ProjectsHub
-                initialSubTab={activeModule === 'portfolio' ? 'portfolio' : 'lab'}
-                incomingProblemSolution={incomingProblemForPortfolio}
-              />
-            )}
+                <Route path="/community" element={<CommunityFeedPage />} />
+                <Route path="/community/post/:id" element={<PostDetailPage />} />
+                <Route path="/community/rooms" element={<RoomsPage />} />
+                <Route path="/community/rooms/:roomId" element={<RoomsPage />} />
+                <Route path="/community/messages" element={<MessagesPage />} />
+                <Route path="/community/notifications" element={<NotificationsPage />} />
+                <Route path="/community/bookmarks" element={<BookmarksPage />} />
+                <Route path="/community/invites" element={<InvitesPage />} />
+                <Route path="/u/:username" element={<ProfilePage />} />
 
-            {/* Core Tab 5: Community (Peer discussion, projects, design showcases) */}
-            {activeModule === 'community' && (
-              <CommunityHub />
-            )}
-
-            {/* Core Tab 6: Me (Academic Overview, Settings, Admin) */}
-            {(activeModule === 'me' || activeModule === 'dashboard' || activeModule === 'settings') && (
-              <MeHub
-                currentTheme={theme}
-                onToggleTheme={toggleTheme}
-                onNavigateToModule={setActiveModule}
-                initialSubTab={activeModule === 'settings' ? 'settings' : 'overview'}
-              />
-            )}
-
-            {/* Help & Contact Desk */}
-            {activeModule === 'help' && (
-              <HelpContact />
-            )}
-
-            {/* Admin view for faculty administrators */}
-            {activeModule === 'admin' && (
-              isAdmin ? (
-                <AdminView />
-              ) : (
-                <div className="max-w-md mx-auto p-6 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 text-center space-y-3 my-8">
-                  <Shield className="w-8 h-8 text-[#C67D0A] dark:text-[#E0A844] mx-auto" />
-                  <h2 className="font-serif text-lg font-bold text-[#142E22] dark:text-[#F6F3EE]">Administrator Access Only</h2>
-                  <p className="text-xs text-[#405449] dark:text-[#AEC1B6]">
-                    This area is restricted to faculty administrators (<code className="font-mono text-xs">danielolorunlana59@gmail.com</code> and <code className="font-mono text-xs">dannistec3@gmail.com</code>). Currently signed in as: <code className="font-mono text-xs">{currentUser?.email || 'Student'}</code>.
-                  </p>
-                </div>
-              )
-            )}
+                <Route path="/admin" element={<AdminPage />} />
+                <Route path="*" element={<NotFoundPage />} />
+              </Routes>
+            </Suspense>
           </motion.div>
         </AnimatePresence>
-      </main>
-
-      {/* Floating "Report a problem" button accessible across all screens */}
-      {activeModule !== 'help' && (
-        <motion.button
-          whileHover={{ scale: 1.05, y: -2 }}
-          whileTap={{ scale: 0.95 }}
-          onClick={() => setActiveModule('help')}
-          title="Report a problem or get support"
-          className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-40 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium paper-shadow-md border transition-all duration-200 bg-[#FDFBF7] dark:bg-[#11221B] border-[#E8E1D3] dark:border-[#223A30] text-[#405449] dark:text-[#AEC1B6] hover:text-[#1B4332] dark:hover:text-[#F6F3EE] hover:border-[#1B4332] dark:hover:border-[#325C4B] group"
-        >
-          <HelpCircle className="w-3.5 h-3.5 text-[#C67D0A] dark:text-[#E0A844] group-hover:scale-110 transition-transform" />
-          <span className="hidden sm:inline">Report a problem</span>
-          <span className="sm:hidden">Help</span>
-        </motion.button>
-      )}
-
-      {/* Mobile Bottom Tab Bar */}
-      <BottomTabBar
-        currentTheme={theme}
-        activeModule={activeModule}
-        onSelectModule={setActiveModule}
-      />
+      </div>
+      {!hideFooter && <Footer />}
+      <MobileBottomNav />
     </div>
   );
 }
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AppContent />
-    </AuthProvider>
+    <ErrorBoundary>
+      <ThemeProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <BrowserRouter>
+              <SmoothScrollProvider>
+                <CustomCursor />
+                <OfflineIndicator />
+                <AnimatedRoutes />
+              </SmoothScrollProvider>
+            </BrowserRouter>
+          </AuthProvider>
+        </ToastProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   );
 }
