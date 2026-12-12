@@ -187,6 +187,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [sessionMessage, setSessionMessage] = useState('');
   const [profileError, setProfileError] = useState<StructuredAppError | null>(null);
   const [verificationModalAction, setVerificationModalAction] = useState<string | null>(null);
+  const [emailVerifiedOverride, setEmailVerifiedOverride] = useState(false);
 
   const ensuredUidRef = useRef<string | null>(null);
   const loggingOutRef = useRef(false);
@@ -240,6 +241,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfileHydrated(false);
         setProfileError(null);
         setVerificationModalAction(null);
+        setEmailVerifiedOverride(false);
         setAuthStatus('signedOut');
 
         if (options?.reason) {
@@ -321,11 +323,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfile(null);
         setProfileHydrated(false);
         setProfileError(null);
+        setEmailVerifiedOverride(false);
         setAuthStatus('signedOut');
         return;
       }
 
       latestUidRef.current = user.uid;
+      setEmailVerifiedOverride(Boolean(user.emailVerified));
       setWasSignedInHint(true);
       setWasSignedInHintState(true);
 
@@ -598,7 +602,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isGoogleUser = Boolean(
     firebaseUser?.providerData?.some((p) => p.providerId === 'google.com')
   );
-  const isEmailVerified = Boolean(firebaseUser?.emailVerified || isGoogleUser);
+  const isEmailVerified = Boolean(
+    emailVerifiedOverride || firebaseUser?.emailVerified || isGoogleUser
+  );
   const isAdmin = Boolean(
     authStatus === 'signedIn' &&
       firebaseUser &&
@@ -667,7 +673,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (auth.currentUser.emailVerified) {
           await auth.currentUser.getIdToken(true);
           if (active && auth.currentUser) {
-            setFirebaseUser({ ...auth.currentUser } as User);
+            setEmailVerifiedOverride(true);
+            setFirebaseUser(auth.currentUser);
             setVerificationModalAction(null);
           }
         }
@@ -785,7 +792,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     );
     if (verified) {
       await refreshed.getIdToken(true);
-      setFirebaseUser({ ...refreshed } as User);
+      setEmailVerifiedOverride(true);
+      setFirebaseUser(refreshed);
       setVerificationModalAction(null);
       return true;
     }
@@ -798,7 +806,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (auth.currentUser) {
         await reload(auth.currentUser);
         await auth.currentUser.getIdToken(true);
-        setFirebaseUser({ ...auth.currentUser } as User);
+        setEmailVerifiedOverride(Boolean(auth.currentUser.emailVerified));
+        setFirebaseUser(auth.currentUser);
         setVerificationModalAction(null);
         return { ok: true, email: auth.currentUser.email || undefined };
       }
@@ -905,6 +914,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       paths: [usernamePath, userPath, profilePath],
     });
 
+    let finalPrivateDoc: UserPrivate = privateDoc;
+    let finalProfileDoc: StudentProfile = profileDoc;
+
     try {
       await runTransaction(db, async (tx) => {
         const usernameRef = doc(db, 'usernames', cleanUsername);
@@ -922,82 +934,119 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           throw new Error('That username is taken. Try another one.');
         }
 
-        // 1. Idempotent username reservation (if already owned by this uid, update/preserve cleanly)
+        // 1. Idempotent username reservation (skip write if already owned & valid)
         activeWritePath = usernamePath;
-        tx.set(usernameRef, {
-          uid: user.uid,
-          username: cleanUsername,
-          createdAt: existingClaim.exists() ? existingClaim.data()?.createdAt || now : now,
-        });
+        const claimData = existingClaim.exists() ? existingClaim.data() : null;
+        const claimAlreadyClean =
+          Boolean(claimData) &&
+          claimData?.uid === user.uid &&
+          claimData?.username === cleanUsername &&
+          typeof claimData?.createdAt === 'string' &&
+          claimData.createdAt.length > 0;
+        if (!claimAlreadyClean) {
+          tx.set(usernameRef, {
+            uid: user.uid,
+            username: cleanUsername,
+            createdAt: typeof claimData?.createdAt === 'string' && claimData.createdAt ? claimData.createdAt : now,
+          });
+        }
 
-        // 2. Safe retry on users/{uid} using set(..., { merge: true })
+        // 2. Clean overwrite on users/{uid} preserving only known valid UserPrivate fields
         activeWritePath = userPath;
-        if (existingUser.exists()) {
-          const prevUser = existingUser.data() as Partial<UserPrivate>;
-          tx.set(
-            userRef,
-            {
-              uid: user.uid,
-              email: (user.email || prevUser.email || '').slice(0, 200),
-              role: prevUser.role || 'student',
-              referredBy: privateDoc.referredBy,
-              verificationStatus:
-                prevUser.verificationStatus === 'approved'
-                  ? 'approved'
-                  : privateDoc.verificationStatus,
-              onboarded: true,
-              createdAt: prevUser.createdAt || now,
-              updatedAt: now,
-            },
-            { merge: true }
-          );
-        } else {
-          tx.set(userRef, privateDoc, { merge: true });
-        }
+        const prevUser = existingUser.exists()
+          ? (existingUser.data() as Partial<UserPrivate> & Record<string, unknown>)
+          : null;
+        const nextRole: 'student' | 'admin' =
+          prevUser?.role === 'admin' ? 'admin' : 'student';
+        const nextPrivateDoc: UserPrivate = {
+          uid: user.uid,
+          email: (user.email || (typeof prevUser?.email === 'string' ? prevUser.email : '') || '').slice(0, 200),
+          role: nextRole,
+          referredBy: privateDoc.referredBy,
+          verificationStatus:
+            prevUser?.verificationStatus === 'approved'
+              ? 'approved'
+              : privateDoc.verificationStatus,
+          blockedUids: Array.isArray(prevUser?.blockedUids) ? prevUser.blockedUids.slice(0, 200) : [],
+          mutedUids: Array.isArray(prevUser?.mutedUids) ? prevUser.mutedUids.slice(0, 200) : [],
+          bookmarkedPostIds: Array.isArray(prevUser?.bookmarkedPostIds)
+            ? prevUser.bookmarkedPostIds.slice(0, 300)
+            : [],
+          rsvpEventIds: Array.isArray(prevUser?.rsvpEventIds) ? prevUser.rsvpEventIds.slice(0, 100) : [],
+          ...(typeof prevUser?.streakCount === 'number' ? { streakCount: prevUser.streakCount } : {}),
+          ...(typeof prevUser?.lastStudyDate === 'string' ? { lastStudyDate: prevUser.lastStudyDate } : {}),
+          ...(typeof prevUser?.totalQuestionsAnswered === 'number'
+            ? { totalQuestionsAnswered: prevUser.totalQuestionsAnswered }
+            : {}),
+          ...(typeof prevUser?.totalCorrectAnswers === 'number'
+            ? { totalCorrectAnswers: prevUser.totalCorrectAnswers }
+            : {}),
+          ...(typeof prevUser?.examDate === 'string' ? { examDate: prevUser.examDate } : {}),
+          ...(typeof prevUser?.examTitle === 'string' ? { examTitle: prevUser.examTitle } : {}),
+          ...(prevUser?.preferredTutorStyle ? { preferredTutorStyle: prevUser.preferredTutorStyle } : {}),
+          ...(prevUser?.siwesProfile ? { siwesProfile: prevUser.siwesProfile } : {}),
+          onboarded: true,
+          createdAt: typeof prevUser?.createdAt === 'string' && prevUser.createdAt ? prevUser.createdAt : now,
+          updatedAt: now,
+        };
+        finalPrivateDoc = nextPrivateDoc;
+        tx.set(userRef, nextPrivateDoc);
 
-        // 3. Safe create or idempotent retry merge on profiles/{uid}
+        // 3. Clean create or idempotent retry overwrite on profiles/{uid}
         activeWritePath = profilePath;
-        if (existingProfile.exists()) {
-          const prevProf = existingProfile.data() as Partial<StudentProfile>;
-          tx.set(
-            profileRef,
-            {
-              uid: user.uid,
-              fullName: profileDoc.fullName,
-              username: cleanUsername,
-              university: profileDoc.university,
-              universityShort: profileDoc.universityShort,
-              discipline: profileDoc.discipline,
-              level: profileDoc.level,
-              bio: profileDoc.bio,
-              website: prevProf.website ?? '',
-              avatarUrl: prevProf.avatarUrl || profileDoc.avatarUrl,
-              bannerUrl: prevProf.bannerUrl || '',
-              isNigerianStudent: true,
-              verifiedStudent: Boolean(prevProf.verifiedStudent),
-              starsReceived: typeof prevProf.starsReceived === 'number' ? prevProf.starsReceived : 0,
-              referralsCount: typeof prevProf.referralsCount === 'number' ? prevProf.referralsCount : 0,
-              followersCount: typeof prevProf.followersCount === 'number' ? prevProf.followersCount : 0,
-              followingCount: typeof prevProf.followingCount === 'number' ? prevProf.followingCount : 0,
-              role: prevProf.role || role,
-              joinedAt: prevProf.joinedAt || now,
-              updatedAt: now,
-            },
-            { merge: true }
-          );
-        } else {
-          tx.set(profileRef, profileDoc);
-        }
+        const prevProf = existingProfile.exists()
+          ? (existingProfile.data() as Partial<StudentProfile> & Record<string, unknown>)
+          : null;
+        const nextProfileDoc: StudentProfile = {
+          uid: user.uid,
+          fullName: profileDoc.fullName,
+          username: cleanUsername,
+          university: profileDoc.university,
+          universityShort: profileDoc.universityShort,
+          discipline: profileDoc.discipline,
+          level: profileDoc.level,
+          bio: profileDoc.bio,
+          website: typeof prevProf?.website === 'string' ? prevProf.website.slice(0, 200) : '',
+          avatarUrl:
+            typeof prevProf?.avatarUrl === 'string' && prevProf.avatarUrl
+              ? prevProf.avatarUrl.slice(0, 1000)
+              : profileDoc.avatarUrl,
+          bannerUrl:
+            typeof prevProf?.bannerUrl === 'string' ? prevProf.bannerUrl.slice(0, 1000) : '',
+          isNigerianStudent: true,
+          verifiedStudent: Boolean(prevProf?.verifiedStudent),
+          starsReceived:
+            typeof prevProf?.starsReceived === 'number' && prevProf.starsReceived >= 0
+              ? prevProf.starsReceived
+              : 0,
+          referralsCount:
+            typeof prevProf?.referralsCount === 'number' && prevProf.referralsCount >= 0
+              ? prevProf.referralsCount
+              : 0,
+          followersCount:
+            typeof prevProf?.followersCount === 'number' && prevProf.followersCount >= 0
+              ? prevProf.followersCount
+              : 0,
+          followingCount:
+            typeof prevProf?.followingCount === 'number' && prevProf.followingCount >= 0
+              ? prevProf.followingCount
+              : 0,
+          role: prevProf?.role === 'admin' ? 'admin' : nextRole,
+          joinedAt: typeof prevProf?.joinedAt === 'string' && prevProf.joinedAt ? prevProf.joinedAt : now,
+          updatedAt: now,
+        };
+        finalProfileDoc = nextProfileDoc;
+        tx.set(profileRef, nextProfileDoc);
       });
 
-      setProfile(profileDoc);
-      setUserPrivate((prev) => (prev ? { ...prev, onboarded: true } : privateDoc));
+      setProfile(finalProfileDoc);
+      setUserPrivate(finalPrivateDoc);
       setProfileHydrated(true);
       setProfileError(null);
       writeCachedSessionHint(
         user.uid,
-        profileDoc as unknown as Record<string, unknown>,
-        privateDoc as unknown as Record<string, unknown>
+        finalProfileDoc as unknown as Record<string, unknown>,
+        finalPrivateDoc as unknown as Record<string, unknown>
       );
 
       try {

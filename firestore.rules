@@ -232,20 +232,21 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isValidId(uid) && isOwner(uid) &&
         isValidUserPrivate(incoming(), uid) &&
-        incoming().role == 'student' &&
-        (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending']);
+        (incoming().role == 'student' || isAdmin()) &&
+        (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending'] || isAdmin());
       allow update: if isValidId(uid) && isValidUserPrivate(incoming(), uid) && (
         (isOwner(uid) &&
-          incoming().uid == existing().uid &&
-          (!('role' in existing()) || incoming().role == existing().role) &&
+          (!('uid' in existing()) || incoming().uid == existing().uid) &&
+          (!('role' in existing()) ? incoming().role == 'student' : incoming().role == existing().role) &&
           (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
+          incoming().diff(existing()).addedKeys().union(incoming().diff(existing()).changedKeys()).hasOnly([
+            'uid', 'role', 'createdAt',
             'email', 'blockedUids', 'mutedUids', 'bookmarkedPostIds', 'rsvpEventIds',
             'streakCount', 'lastStudyDate', 'totalQuestionsAnswered', 'totalCorrectAnswers',
             'examDate', 'examTitle', 'preferredTutorStyle', 'siwesProfile',
             'onboardingDraft', 'onboarded', 'verificationStatus', 'referredBy', 'updatedAt'
           ]) &&
-          (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending'] || incoming().verificationStatus == existing().verificationStatus)
+          (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending'] || ('verificationStatus' in existing() && incoming().verificationStatus == existing().verificationStatus))
         ) || isAdmin()
       );
       allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
@@ -270,7 +271,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && resource.data.isNigerianStudent == true;
       allow create: if isValidId(uid) && isOwner(uid) &&
         isValidProfile(incoming(), uid) &&
-        incoming().verifiedStudent == false &&
+        (incoming().verifiedStudent == false || isAdmin()) &&
         incoming().starsReceived == 0 &&
         incoming().referralsCount == 0 &&
         incoming().followersCount == 0 &&
@@ -278,16 +279,20 @@ service cloud.firestore {
         (!('role' in incoming()) || incoming().role == 'student' || isAdmin());
       allow update: if isValidId(uid) && isSignedIn() && isValidProfile(incoming(), uid) && (
         (isOwner(uid) &&
-          incoming().uid == existing().uid &&
-          incoming().verifiedStudent == existing().verifiedStudent &&
-          incoming().starsReceived == existing().starsReceived &&
-          incoming().referralsCount == existing().referralsCount &&
-          incoming().joinedAt == existing().joinedAt &&
-          (incoming().username == existing().username ||
+          (!('uid' in existing()) || incoming().uid == existing().uid) &&
+          (!('verifiedStudent' in existing()) ? incoming().verifiedStudent == false : incoming().verifiedStudent == existing().verifiedStudent) &&
+          (!('starsReceived' in existing()) ? incoming().starsReceived == 0 : incoming().starsReceived == existing().starsReceived) &&
+          (!('referralsCount' in existing()) ? incoming().referralsCount == 0 : incoming().referralsCount == existing().referralsCount) &&
+          (!('followersCount' in existing()) ? incoming().followersCount == 0 : incoming().followersCount == existing().followersCount) &&
+          (!('joinedAt' in existing()) || incoming().joinedAt == existing().joinedAt) &&
+          (!('role' in existing()) ? (!('role' in incoming()) || incoming().role == 'student') : (!('role' in incoming()) || incoming().role == existing().role)) &&
+          ((('username' in existing()) && incoming().username == existing().username) ||
             getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == request.auth.uid) &&
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'fullName', 'username', 'university', 'universityShort', 'discipline', 'level',
-            'bio', 'website', 'avatarUrl', 'bannerUrl', 'followingCount', 'updatedAt'
+          incoming().diff(existing()).addedKeys().union(incoming().diff(existing()).changedKeys()).hasOnly([
+            'uid', 'fullName', 'username', 'university', 'universityShort', 'discipline', 'level',
+            'bio', 'website', 'avatarUrl', 'bannerUrl', 'isNigerianStudent',
+            'verifiedStudent', 'starsReceived', 'referralsCount', 'followersCount', 'followingCount',
+            'role', 'joinedAt', 'updatedAt'
           ])
         ) ||
         (incoming().uid == existing().uid &&

@@ -12,6 +12,7 @@ import {
   QrCode,
   ShieldCheck,
   Star,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -42,15 +43,17 @@ import { CommunityShell } from '../components/community/CommunityShell';
 import { Avatar } from '../components/ui/Avatar';
 import { PostCard } from '../components/community/PostCard';
 import { ImageCropModal, CropMode } from '../components/community/ImageCropModal';
-import { uploadProfileOrCoverImage, useResolvedMediaUrl } from '../lib/imageUtils';
+import { compressImageFile, uploadProfileOrCoverImage, useResolvedMediaUrl } from '../lib/imageUtils';
 import { downloadDataUrl, generateBrandedQR } from '../lib/qrUtils';
-import { ENGINEERING_DISCIPLINES, LEVELS } from '../data/universities';
+import { ENGINEERING_DISCIPLINES, LEVELS, isNigerianAcademicEmail } from '../data/universities';
 
 export function ProfilePage() {
   const { username } = useParams<{ username: string }>();
   const {
     firebaseUser,
+    userPrivate,
     profile: myProfile,
+    isAdmin,
     isEmailVerified,
     requireVerifiedEmail,
     updateMyProfile,
@@ -81,6 +84,13 @@ export function ProfilePage() {
   const [editWebsite, setEditWebsite] = useState('');
   const [editDiscipline, setEditDiscipline] = useState('');
   const [editLevel, setEditLevel] = useState<EngineeringLevel>('300L');
+
+  // Green verified badge application modal
+  const [verifyBadgeOpen, setVerifyBadgeOpen] = useState(false);
+  const [verifyMethod, setVerifyMethod] = useState<'school_email' | 'student_id'>('school_email');
+  const [verifySchoolEmail, setVerifySchoolEmail] = useState('');
+  const [verifyIdFile, setVerifyIdFile] = useState<File | null>(null);
+  const [verifySubmitting, setVerifySubmitting] = useState(false);
 
   const resolvedBannerUrl = useResolvedMediaUrl(viewedProfile?.bannerUrl);
   const isOwn = Boolean(firebaseUser && viewedProfile && firebaseUser.uid === viewedProfile.uid);
@@ -211,6 +221,81 @@ export function ProfilePage() {
       await updateMyProfile({ avatarUrl: url });
       setViewedProfile((prev) => (prev ? { ...prev, avatarUrl: url } : prev));
       toast('Profile picture updated!', 'success');
+    }
+  };
+
+  const handleAdminSelfVerify = async () => {
+    if (!firebaseUser || !viewedProfile || !isAdmin) return;
+    const now = new Date().toISOString();
+    try {
+      await updateDoc(doc(db, 'profiles', viewedProfile.uid), {
+        verifiedStudent: true,
+        updatedAt: now,
+      });
+      await setDoc(
+        doc(db, 'users', viewedProfile.uid),
+        { verificationStatus: 'approved', updatedAt: now },
+        { merge: true }
+      );
+      setViewedProfile((prev) => (prev ? { ...prev, verifiedStudent: true } : prev));
+      toast('Green verification badge activated on your profile!', 'success');
+    } catch {
+      toast('Could not activate verification badge right now.', 'error');
+    }
+  };
+
+  const handleSubmitBadgeApplication = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser || !viewedProfile) return;
+    if (verifyMethod === 'school_email' && !isNigerianAcademicEmail(verifySchoolEmail)) {
+      toast('Enter a valid Nigerian academic email ending in .edu.ng (or .uniben.edu).', 'error');
+      return;
+    }
+    if (verifyMethod === 'student_id' && !verifyIdFile) {
+      toast('Attach a clear photo of your student ID card.', 'error');
+      return;
+    }
+
+    setVerifySubmitting(true);
+    try {
+      const now = new Date().toISOString();
+      let idPhotoUrl = '';
+      if (verifyMethod === 'student_id' && verifyIdFile) {
+        const compressed = await compressImageFile(verifyIdFile, 960, 0.72);
+        const uploaded = await uploadProfileOrCoverImage(
+          firebaseUser.uid,
+          'student_id',
+          compressed
+        );
+        idPhotoUrl = uploaded.url;
+      }
+
+      await setDoc(
+        doc(db, 'verification_requests', firebaseUser.uid),
+        {
+          uid: firebaseUser.uid,
+          fullName: viewedProfile.fullName,
+          username: viewedProfile.username,
+          university: viewedProfile.university,
+          method: verifyMethod,
+          schoolEmail: verifyMethod === 'school_email' ? verifySchoolEmail.trim() : '',
+          idPhotoUrl,
+          status: 'pending',
+          createdAt: now,
+        },
+        { merge: true }
+      );
+      await updateDoc(doc(db, 'users', firebaseUser.uid), {
+        verificationStatus: 'pending',
+        updatedAt: now,
+      });
+      setVerifyBadgeOpen(false);
+      setVerifyIdFile(null);
+      toast('Verification request submitted! An admin will review it shortly.', 'success');
+    } catch {
+      toast('Could not submit verification request. Try again.', 'error');
+    } finally {
+      setVerifySubmitting(false);
     }
   };
 
@@ -427,11 +512,38 @@ export function ProfilePage() {
                 {connector.tier}
               </span>
             )}
-            {viewedProfile.verifiedStudent && (
+            {viewedProfile.verifiedStudent ? (
               <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
                 <ShieldCheck className="w-3.5 h-3.5" /> Verified student
               </span>
-            )}
+            ) : isOwn ? (
+              isAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => void handleAdminSelfVerify()}
+                  className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 hover:underline font-semibold"
+                >
+                  <BadgeCheck className="w-3.5 h-3.5" /> Activate green badge
+                </button>
+              ) : userPrivate?.verificationStatus === 'pending' ? (
+                <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                  <ShieldCheck className="w-3.5 h-3.5" /> Badge review pending
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (firebaseUser?.email && isNigerianAcademicEmail(firebaseUser.email)) {
+                      setVerifySchoolEmail(firebaseUser.email);
+                    }
+                    setVerifyBadgeOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 hover:underline font-semibold"
+                >
+                  <BadgeCheck className="w-3.5 h-3.5" /> Get verified badge
+                </button>
+              )
+            ) : null}
           </div>
 
           {viewedProfile.bio && (
@@ -717,6 +829,52 @@ export function ProfilePage() {
                 )}
               </div>
 
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs">
+                <div>
+                  <p className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1">
+                    <BadgeCheck className="w-3.5 h-3.5 text-emerald-500" /> Green Verified Badge
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    {viewedProfile.verifiedStudent
+                      ? 'Active on your profile and posts.'
+                      : userPrivate?.verificationStatus === 'pending'
+                        ? 'Submitted — waiting for admin approval.'
+                        : 'Verify your .edu.ng email or campus ID card.'}
+                  </p>
+                </div>
+                {viewedProfile.verifiedStudent ? (
+                  <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                    Active
+                  </span>
+                ) : isAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditOpen(false);
+                      void handleAdminSelfVerify();
+                    }}
+                    className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shrink-0"
+                  >
+                    Activate
+                  </button>
+                ) : userPrivate?.verificationStatus === 'pending' ? (
+                  <span className="font-mono text-[11px] font-semibold text-amber-600 dark:text-amber-400 shrink-0">
+                    Pending
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditOpen(false);
+                      setVerifyBadgeOpen(true);
+                    }}
+                    className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shrink-0"
+                  >
+                    Apply
+                  </button>
+                )}
+              </div>
+
               <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 pt-1">
                 Privacy &amp; Your Data
               </p>
@@ -753,6 +911,97 @@ export function ProfilePage() {
           onCancel={() => setCropModalMode(null)}
           onSave={handleImageCropSave}
         />
+      )}
+
+      {verifyBadgeOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setVerifyBadgeOpen(false)}
+          className="fixed inset-0 z-[105] bg-slate-950/75 flex items-center justify-center p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSubmitBadgeApplication}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-lg text-slate-950 dark:text-white inline-flex items-center gap-2">
+                <BadgeCheck className="w-5 h-5 text-emerald-500" />
+                Apply for Green Verified Badge
+              </h2>
+              <button
+                type="button"
+                onClick={() => setVerifyBadgeOpen(false)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+              Submit either your Nigerian institutional email (<code className="font-mono">.edu.ng</code>) or a photo of your student ID card. Once approved, the green badge appears next to your name across NIGINE.
+            </p>
+
+            <div className="flex gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setVerifyMethod('school_email')}
+                className={`flex-1 py-2 px-3 rounded-lg border font-semibold transition-colors ${
+                  verifyMethod === 'school_email'
+                    ? 'border-[#E85D04] bg-[#E85D04]/10 text-[#E85D04]'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Use .edu.ng email
+              </button>
+              <button
+                type="button"
+                onClick={() => setVerifyMethod('student_id')}
+                className={`flex-1 py-2 px-3 rounded-lg border font-semibold transition-colors ${
+                  verifyMethod === 'student_id'
+                    ? 'border-[#E85D04] bg-[#E85D04]/10 text-[#E85D04]'
+                    : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Upload Student ID
+              </button>
+            </div>
+
+            {verifyMethod === 'school_email' ? (
+              <label className="block text-xs font-semibold">
+                Institutional Email
+                <input
+                  type="email"
+                  required
+                  value={verifySchoolEmail}
+                  onChange={(e) => setVerifySchoolEmail(e.target.value)}
+                  placeholder="yourname@unilag.edu.ng"
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3.5 py-2.5 text-sm"
+                />
+              </label>
+            ) : (
+              <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-400 dark:border-slate-700 p-5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer hover:border-[#E85D04]">
+                <Upload className="w-4 h-4" />
+                <span>{verifyIdFile ? verifyIdFile.name : 'Choose clear photo of your campus ID card'}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => setVerifyIdFile(e.target.files?.[0] || null)}
+                />
+              </label>
+            )}
+
+            <button
+              type="submit"
+              disabled={verifySubmitting}
+              className="w-full rounded-lg bg-emerald-600 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {verifySubmitting ? 'Submitting request...' : 'Submit for Green Badge Review'}
+            </button>
+          </form>
+        </div>
       )}
     </CommunityShell>
   );

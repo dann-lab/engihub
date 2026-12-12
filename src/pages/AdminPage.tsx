@@ -25,6 +25,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   increment,
   onSnapshot,
   setDoc,
@@ -43,6 +44,7 @@ import {
   HelpTicketStatus,
   ModerationReport,
   SiwesPlacement,
+  StudentProfile,
   VerificationRequest,
 } from '../types';
 import { compressImageFile, uploadImageToStorage, useResolvedMediaUrl } from '../lib/imageUtils';
@@ -98,7 +100,7 @@ const EMPTY_FORM: Partial<CmsContent> = {
 };
 
 export function AdminPage() {
-  const { firebaseUser, isAdmin, loading } = useAuth();
+  const { firebaseUser, profile: myProfile, isAdmin, loading } = useAuth();
   const { toast } = useToast();
   const [tab, setTab] = useState<'cms' | 'tickets' | 'siwes' | 'cbt' | 'courses' | 'moderation' | 'verifications'>('cms');
 
@@ -130,6 +132,12 @@ export function AdminPage() {
   const [form, setForm] = useState<Partial<CmsContent>>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
+
+  // Direct Green Badge Grant/Revoke by @username
+  const [badgeLookupHandle, setBadgeLookupHandle] = useState('');
+  const [badgeLookupResult, setBadgeLookupResult] = useState<StudentProfile | null>(null);
+  const [badgeLookupStatus, setBadgeLookupStatus] = useState('');
+  const [badgeBusy, setBadgeBusy] = useState(false);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -346,6 +354,81 @@ export function AdminPage() {
       toast(approved ? `@${req.username} verified!` : 'Verification request rejected.', 'success');
     } catch {
       toast('Could not update verification status.', 'error');
+    }
+  };
+
+  const handleDirectBadgeToggle = async (target: StudentProfile, nextVerified: boolean) => {
+    if (!firebaseUser) return;
+    setBadgeBusy(true);
+    const now = new Date().toISOString();
+    try {
+      await updateDoc(doc(db, 'profiles', target.uid), {
+        verifiedStudent: nextVerified,
+        updatedAt: now,
+      });
+      await setDoc(
+        doc(db, 'users', target.uid),
+        {
+          verificationStatus: nextVerified ? 'approved' : 'none',
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      if (nextVerified) {
+        await setDoc(doc(db, 'notifications', `ver_${target.uid}_${Date.now()}`), {
+          recipientUid: target.uid,
+          actorUid: firebaseUser.uid,
+          actorName: 'NIGINE Admin',
+          actorUsername: 'nigine_admin',
+          type: 'verified',
+          preview: 'Your Verified Student badge is now live on your profile.',
+          read: false,
+          createdAt: now,
+        });
+      }
+      setBadgeLookupResult((prev) =>
+        prev && prev.uid === target.uid ? { ...prev, verifiedStudent: nextVerified } : prev
+      );
+      toast(
+        nextVerified
+          ? `Green badge granted to @${target.username}!`
+          : `Green badge removed from @${target.username}.`,
+        'success'
+      );
+    } catch {
+      toast('Could not update green badge status.', 'error');
+    } finally {
+      setBadgeBusy(false);
+    }
+  };
+
+  const handleLookupBadgeUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = badgeLookupHandle.trim().toLowerCase().replace(/^@/, '');
+    setBadgeLookupStatus('');
+    setBadgeLookupResult(null);
+    if (!/^[a-z0-9_]{3,30}$/.test(clean)) {
+      setBadgeLookupStatus('Enter a valid @username (3-30 letters, numbers, or underscores).');
+      return;
+    }
+    setBadgeBusy(true);
+    try {
+      const claimSnap = await getDoc(doc(db, 'usernames', clean));
+      if (!claimSnap.exists()) {
+        setBadgeLookupStatus(`No student found with @${clean}.`);
+        return;
+      }
+      const targetUid = claimSnap.data().uid as string;
+      const profSnap = await getDoc(doc(db, 'profiles', targetUid));
+      if (!profSnap.exists()) {
+        setBadgeLookupStatus(`@${clean} has not finished profile onboarding yet.`);
+        return;
+      }
+      setBadgeLookupResult(profSnap.data() as StudentProfile);
+    } catch {
+      setBadgeLookupStatus('Could not look up that username right now.');
+    } finally {
+      setBadgeBusy(false);
     }
   };
 
@@ -1005,55 +1088,165 @@ export function AdminPage() {
 
       {/* TAB 3: STUDENT VERIFICATIONS */}
       {tab === 'verifications' && (
-        <div className="space-y-3">
-          {verifications.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-10 text-center text-sm text-slate-500">
-              No verification submissions waiting for review.
-            </div>
-          ) : (
-            verifications.map((req) => (
-              <div
-                key={req.id}
-                className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
-              >
-                <div className="space-y-1">
-                  <p className="font-display font-bold text-base text-slate-950 dark:text-white">
-                    {req.fullName}{' '}
-                    <span className="font-mono text-xs font-normal text-slate-500">@{req.username}</span>
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {req.university} · Method: <strong className="font-mono">{req.method}</strong> · Status:{' '}
-                    <strong className="text-[#E85D04]">{req.status}</strong>
-                  </p>
-                  {req.schoolEmail && (
-                    <p className="text-xs font-mono text-emerald-600 dark:text-emerald-400">
-                      School Email: {req.schoolEmail}
-                    </p>
-                  )}
-                  {req.idPhotoUrl && <ResolvedStudentIdLink url={req.idPhotoUrl} />}
-                </div>
-
-                {req.status === 'pending' && (
-                  <div className="flex gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => void handleVerificationDecision(req, true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white"
-                    >
-                      <Check className="w-3.5 h-3.5" /> Approve Verified Badge
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleVerificationDecision(req, false)}
-                      className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-rose-500"
-                    >
-                      Reject
-                    </button>
-                  </div>
-                )}
+        <div className="space-y-6">
+          {/* Admin Direct Self-Verify & Direct Grant by @username */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-1">
+                <p className="font-mono text-[11px] uppercase tracking-wider text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1.5 font-semibold">
+                  <BadgeCheck className="w-4 h-4" /> Your Admin Profile Badge
+                </p>
+                <p className="text-sm font-bold text-slate-950 dark:text-white">
+                  {myProfile ? `${myProfile.fullName} (@${myProfile.username})` : firebaseUser.email}
+                </p>
+                <p className="text-xs text-slate-500">
+                  {!myProfile
+                    ? 'Complete profile onboarding first, then activate your green badge here with one click.'
+                    : myProfile.verifiedStudent
+                      ? 'Your green verified badge is active across your profile, posts, and replies.'
+                      : 'Activate the green Verified Student badge on your own profile immediately.'}
+                </p>
               </div>
-            ))
-          )}
+              {myProfile && !myProfile.verifiedStudent && (
+                <button
+                  type="button"
+                  disabled={badgeBusy}
+                  onClick={() => void handleDirectBadgeToggle(myProfile, true)}
+                  className="self-start inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <BadgeCheck className="w-4 h-4" /> Activate Green Badge on My Profile
+                </button>
+              )}
+              {myProfile?.verifiedStudent && (
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  <Check className="w-4 h-4" /> Green Badge Active
+                </span>
+              )}
+            </div>
+
+            <form
+              onSubmit={handleLookupBadgeUser}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 space-y-3"
+            >
+              <div>
+                <p className="font-mono text-[11px] uppercase tracking-wider text-[#E85D04] font-semibold">
+                  Direct Grant / Revoke by @username
+                </p>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Look up any onboarded student by username to grant or remove their green badge directly.
+                </p>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={badgeLookupHandle}
+                  onChange={(e) => setBadgeLookupHandle(e.target.value)}
+                  placeholder="@username (e.g. daniel)"
+                  className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-xs font-mono"
+                />
+                <button
+                  type="submit"
+                  disabled={badgeBusy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E85D04] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d15203] disabled:opacity-50"
+                >
+                  <Search className="w-3.5 h-3.5" /> Find
+                </button>
+              </div>
+
+              {badgeLookupStatus && (
+                <p className="text-xs text-rose-500">{badgeLookupStatus}</p>
+              )}
+
+              {badgeLookupResult && (
+                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D1117] p-3 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-bold text-slate-950 dark:text-white inline-flex items-center gap-1.5">
+                      {badgeLookupResult.fullName}
+                      {badgeLookupResult.verifiedStudent && (
+                        <BadgeCheck className="w-4 h-4 text-emerald-500" />
+                      )}
+                    </p>
+                    <p className="text-xs font-mono text-slate-500">
+                      @{badgeLookupResult.username} · {badgeLookupResult.universityShort || badgeLookupResult.university}
+                    </p>
+                  </div>
+                  {badgeLookupResult.verifiedStudent ? (
+                    <button
+                      type="button"
+                      disabled={badgeBusy}
+                      onClick={() => void handleDirectBadgeToggle(badgeLookupResult, false)}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-rose-500 hover:bg-rose-500/10 disabled:opacity-50"
+                    >
+                      Revoke Badge
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={badgeBusy}
+                      onClick={() => void handleDirectBadgeToggle(badgeLookupResult, true)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <BadgeCheck className="w-3.5 h-3.5" /> Grant Green Badge
+                    </button>
+                  )}
+                </div>
+              )}
+            </form>
+          </div>
+
+          <div className="space-y-3">
+            <h2 className="font-display font-bold text-base text-slate-950 dark:text-white">
+              Submitted Verification Requests ({verifications.length})
+            </h2>
+            {verifications.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-10 text-center text-sm text-slate-500">
+                No verification submissions waiting for review.
+              </div>
+            ) : (
+              verifications.map((req) => (
+                <div
+                  key={req.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1">
+                    <p className="font-display font-bold text-base text-slate-950 dark:text-white">
+                      {req.fullName}{' '}
+                      <span className="font-mono text-xs font-normal text-slate-500">@{req.username}</span>
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {req.university} · Method: <strong className="font-mono">{req.method}</strong> · Status:{' '}
+                      <strong className="text-[#E85D04]">{req.status}</strong>
+                    </p>
+                    {req.schoolEmail && (
+                      <p className="text-xs font-mono text-emerald-600 dark:text-emerald-400">
+                        School Email: {req.schoolEmail}
+                      </p>
+                    )}
+                    {req.idPhotoUrl && <ResolvedStudentIdLink url={req.idPhotoUrl} />}
+                  </div>
+
+                  {req.status === 'pending' && (
+                    <div className="flex gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleVerificationDecision(req, true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white"
+                      >
+                        <Check className="w-3.5 h-3.5" /> Approve Verified Badge
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleVerificationDecision(req, false)}
+                        className="rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold text-rose-500"
+                      >
+                        Reject
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
       {/* TAB: SIWES DIRECTORY & STUDENT APPROVALS */}
