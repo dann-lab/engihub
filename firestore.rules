@@ -236,9 +236,9 @@ service cloud.firestore {
         (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending'] || isAdmin());
       allow update: if isValidId(uid) && isValidUserPrivate(incoming(), uid) && (
         (isOwner(uid) &&
-          (!('uid' in existing()) || incoming().uid == existing().uid) &&
-          (!('role' in existing()) ? incoming().role == 'student' : incoming().role == existing().role) &&
-          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
+          (!('uid' in existing()) || existing().uid == null || existing().uid == '' || incoming().uid == existing().uid) &&
+          ((!('role' in existing()) || !(existing().role in ['student', 'admin'])) ? incoming().role == 'student' : incoming().role == existing().role) &&
+          (!('createdAt' in existing()) || existing().createdAt == null || existing().createdAt == '' || incoming().createdAt == existing().createdAt) &&
           incoming().diff(existing()).addedKeys().union(incoming().diff(existing()).changedKeys()).hasOnly([
             'uid', 'role', 'createdAt',
             'email', 'blockedUids', 'mutedUids', 'bookmarkedPostIds', 'rsvpEventIds',
@@ -279,13 +279,13 @@ service cloud.firestore {
         (!('role' in incoming()) || incoming().role == 'student' || isAdmin());
       allow update: if isValidId(uid) && isSignedIn() && isValidProfile(incoming(), uid) && (
         (isOwner(uid) &&
-          (!('uid' in existing()) || incoming().uid == existing().uid) &&
-          (!('verifiedStudent' in existing()) ? incoming().verifiedStudent == false : incoming().verifiedStudent == existing().verifiedStudent) &&
-          (!('starsReceived' in existing()) ? incoming().starsReceived == 0 : incoming().starsReceived == existing().starsReceived) &&
-          (!('referralsCount' in existing()) ? incoming().referralsCount == 0 : incoming().referralsCount == existing().referralsCount) &&
-          (!('followersCount' in existing()) ? incoming().followersCount == 0 : incoming().followersCount == existing().followersCount) &&
-          (!('joinedAt' in existing()) || incoming().joinedAt == existing().joinedAt) &&
-          (!('role' in existing()) ? (!('role' in incoming()) || incoming().role == 'student') : (!('role' in incoming()) || incoming().role == existing().role)) &&
+          (!('uid' in existing()) || existing().uid == null || existing().uid == '' || incoming().uid == existing().uid) &&
+          (!('verifiedStudent' in existing()) || !(existing().verifiedStudent is bool) ? incoming().verifiedStudent == false : incoming().verifiedStudent == existing().verifiedStudent) &&
+          (!('starsReceived' in existing()) || !(existing().starsReceived is number) ? incoming().starsReceived == 0 : incoming().starsReceived == existing().starsReceived) &&
+          (!('referralsCount' in existing()) || !(existing().referralsCount is number) ? incoming().referralsCount == 0 : incoming().referralsCount == existing().referralsCount) &&
+          (!('followersCount' in existing()) || !(existing().followersCount is number) ? incoming().followersCount == 0 : incoming().followersCount == existing().followersCount) &&
+          (!('joinedAt' in existing()) || existing().joinedAt == null || existing().joinedAt == '' || incoming().joinedAt == existing().joinedAt) &&
+          ((!('role' in existing()) || !(existing().role in ['student', 'admin'])) ? (!('role' in incoming()) || incoming().role == 'student') : (!('role' in incoming()) || incoming().role == existing().role)) &&
           ((('username' in existing()) && incoming().username == existing().username) ||
             getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == request.auth.uid) &&
           incoming().diff(existing()).addedKeys().union(incoming().diff(existing()).changedKeys()).hasOnly([

@@ -17,6 +17,7 @@ import {
   updateProfile as firebaseUpdateProfile,
 } from 'firebase/auth';
 import {
+  deleteDoc,
   doc,
   getDoc,
   increment,
@@ -449,49 +450,81 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (latestPriv.onboarded && !latestProf) {
         try {
-          const fallbackHandle = buildFallbackUsername(firebaseUser);
+          const baseHandle = buildFallbackUsername(firebaseUser);
           const now = new Date().toISOString();
-          const repairedProfile: StudentProfile = {
-            uid,
-            fullName: (firebaseUser.displayName || 'Engineering Student').trim().slice(0, 80),
-            username: fallbackHandle,
-            university: 'University of Lagos (UNILAG)',
-            universityShort: 'UNILAG',
-            discipline: 'General Engineering',
-            level: '200L',
-            bio: '',
-            website: '',
-            avatarUrl: sanitizeHttpPhotoUrl(firebaseUser.photoURL),
-            bannerUrl: '',
-            isNigerianStudent: true,
-            verifiedStudent: false,
-            starsReceived: 0,
-            referralsCount: 0,
-            followersCount: 0,
-            followingCount: 0,
-            role: 'student',
-            joinedAt: now,
-            updatedAt: now,
-          };
+          const rawDisplay = (firebaseUser.displayName || '').trim();
+          const safeFullName = (rawDisplay.length >= 2 ? rawDisplay : 'Engineering Student').slice(0, 80);
+          const repairedRole: 'student' | 'admin' =
+            latestPriv.role === 'admin' ? 'admin' : 'student';
+
+          let finalHandle = baseHandle;
+          let finalRepairedProfile: StudentProfile | null = null;
 
           await runTransaction(db, async (tx) => {
-            const unameRef = doc(db, 'usernames', fallbackHandle);
+            const profRef = doc(db, 'profiles', uid);
+            const profSnap = await tx.get(profRef);
+            if (profSnap.exists()) {
+              finalRepairedProfile = profSnap.data() as StudentProfile;
+              return;
+            }
+
+            const unameRef = doc(db, 'usernames', baseHandle);
             const unameSnap = await tx.get(unameRef);
-            if (!unameSnap.exists() || unameSnap.data()?.uid === uid) {
-              tx.set(unameRef, {
+            let targetUnameRef = unameRef;
+
+            if (unameSnap.exists() && unameSnap.data()?.uid !== uid) {
+              finalHandle = `${baseHandle.slice(0, 22)}_${Date.now().toString(36).slice(-5)}`;
+              targetUnameRef = doc(db, 'usernames', finalHandle);
+              const altSnap = await tx.get(targetUnameRef);
+              if (!altSnap.exists() || altSnap.data()?.uid === uid) {
+                tx.set(targetUnameRef, {
+                  uid,
+                  username: finalHandle,
+                  createdAt: altSnap.exists() && altSnap.data()?.createdAt ? altSnap.data()?.createdAt : now,
+                });
+              }
+            } else if (!unameSnap.exists() || !unameSnap.data()?.createdAt) {
+              tx.set(targetUnameRef, {
                 uid,
-                username: fallbackHandle,
-                createdAt: unameSnap.exists() ? unameSnap.data()?.createdAt || now : now,
+                username: finalHandle,
+                createdAt: unameSnap.exists() && unameSnap.data()?.createdAt ? unameSnap.data()?.createdAt : now,
               });
             }
-            tx.set(doc(db, 'profiles', uid), repairedProfile, { merge: true });
+
+            const repairedProfile: StudentProfile = {
+              uid,
+              fullName: safeFullName,
+              username: finalHandle,
+              university: 'University of Lagos (UNILAG)',
+              universityShort: 'UNILAG',
+              discipline: 'General Engineering',
+              level: '200L',
+              bio: '',
+              website: '',
+              avatarUrl: sanitizeHttpPhotoUrl(firebaseUser.photoURL),
+              bannerUrl: '',
+              isNigerianStudent: true,
+              verifiedStudent: false,
+              starsReceived: 0,
+              referralsCount: 0,
+              followersCount: 0,
+              followingCount: 0,
+              role: repairedRole,
+              joinedAt: now,
+              updatedAt: now,
+            };
+
+            finalRepairedProfile = repairedProfile;
+            tx.set(profRef, repairedProfile);
           });
 
-          latestProf = repairedProfile;
-          if (!cancelled) {
-            setProfile(repairedProfile);
-            setProfileError(null);
-            syncCache(repairedProfile, latestPriv);
+          if (finalRepairedProfile) {
+            latestProf = finalRepairedProfile;
+            if (!cancelled) {
+              setProfile(finalRepairedProfile);
+              setProfileError(null);
+              syncCache(finalRepairedProfile, latestPriv);
+            }
           }
         } catch (repairErr) {
           const mapped = mapFirestoreStepError(
@@ -916,6 +949,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     let finalPrivateDoc: UserPrivate = privateDoc;
     let finalProfileDoc: StudentProfile = profileDoc;
+    let prevUserWasOnboarded = false;
+    let claimWasSkipped = false;
+
+    const hasNonEmptyValue = (v: unknown): boolean =>
+      v !== undefined && v !== null && v !== '';
+    const cleanStringList = (v: unknown, maxLen: number): string[] =>
+      Array.isArray(v)
+        ? v.filter((item): item is string => typeof item === 'string').slice(0, maxLen)
+        : [];
+    const isFiniteNonNeg = (v: unknown, max?: number): v is number =>
+      typeof v === 'number' &&
+      Number.isFinite(v) &&
+      v >= 0 &&
+      (max === undefined || v <= max);
 
     try {
       await runTransaction(db, async (tx) => {
@@ -941,23 +988,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           Boolean(claimData) &&
           claimData?.uid === user.uid &&
           claimData?.username === cleanUsername &&
-          typeof claimData?.createdAt === 'string' &&
-          claimData.createdAt.length > 0;
+          hasNonEmptyValue(claimData?.createdAt);
+        claimWasSkipped = claimAlreadyClean;
         if (!claimAlreadyClean) {
           tx.set(usernameRef, {
             uid: user.uid,
             username: cleanUsername,
-            createdAt: typeof claimData?.createdAt === 'string' && claimData.createdAt ? claimData.createdAt : now,
+            createdAt: hasNonEmptyValue(claimData?.createdAt) ? claimData!.createdAt : now,
           });
         }
 
-        // 2. Clean overwrite on users/{uid} preserving only known valid UserPrivate fields
+        // 2. Clean overwrite on users/{uid} preserving valid UserPrivate fields & Timestamp createdAt
         activeWritePath = userPath;
         const prevUser = existingUser.exists()
           ? (existingUser.data() as Partial<UserPrivate> & Record<string, unknown>)
           : null;
+        prevUserWasOnboarded = Boolean(prevUser?.onboarded);
         const nextRole: 'student' | 'admin' =
           prevUser?.role === 'admin' ? 'admin' : 'student';
+        const validTutorStyle =
+          prevUser?.preferredTutorStyle === 'new' ||
+          prevUser?.preferredTutorStyle === 'exam' ||
+          prevUser?.preferredTutorStyle === 'deep' ||
+          prevUser?.preferredTutorStyle === 'reallife'
+            ? prevUser.preferredTutorStyle
+            : undefined;
+        const validSiwesProfile =
+          prevUser?.siwesProfile !== null &&
+          typeof prevUser?.siwesProfile === 'object' &&
+          !Array.isArray(prevUser?.siwesProfile)
+            ? prevUser.siwesProfile
+            : undefined;
+
         const nextPrivateDoc: UserPrivate = {
           uid: user.uid,
           email: (user.email || (typeof prevUser?.email === 'string' ? prevUser.email : '') || '').slice(0, 200),
@@ -967,26 +1029,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             prevUser?.verificationStatus === 'approved'
               ? 'approved'
               : privateDoc.verificationStatus,
-          blockedUids: Array.isArray(prevUser?.blockedUids) ? prevUser.blockedUids.slice(0, 200) : [],
-          mutedUids: Array.isArray(prevUser?.mutedUids) ? prevUser.mutedUids.slice(0, 200) : [],
-          bookmarkedPostIds: Array.isArray(prevUser?.bookmarkedPostIds)
-            ? prevUser.bookmarkedPostIds.slice(0, 300)
-            : [],
-          rsvpEventIds: Array.isArray(prevUser?.rsvpEventIds) ? prevUser.rsvpEventIds.slice(0, 100) : [],
-          ...(typeof prevUser?.streakCount === 'number' ? { streakCount: prevUser.streakCount } : {}),
-          ...(typeof prevUser?.lastStudyDate === 'string' ? { lastStudyDate: prevUser.lastStudyDate } : {}),
-          ...(typeof prevUser?.totalQuestionsAnswered === 'number'
+          blockedUids: cleanStringList(prevUser?.blockedUids, 200),
+          mutedUids: cleanStringList(prevUser?.mutedUids, 200),
+          bookmarkedPostIds: cleanStringList(prevUser?.bookmarkedPostIds, 300),
+          rsvpEventIds: cleanStringList(prevUser?.rsvpEventIds, 100),
+          ...(isFiniteNonNeg(prevUser?.streakCount, 5000) ? { streakCount: prevUser.streakCount } : {}),
+          ...(typeof prevUser?.lastStudyDate === 'string' && prevUser.lastStudyDate.length <= 20
+            ? { lastStudyDate: prevUser.lastStudyDate }
+            : {}),
+          ...(isFiniteNonNeg(prevUser?.totalQuestionsAnswered)
             ? { totalQuestionsAnswered: prevUser.totalQuestionsAnswered }
             : {}),
-          ...(typeof prevUser?.totalCorrectAnswers === 'number'
+          ...(isFiniteNonNeg(prevUser?.totalCorrectAnswers)
             ? { totalCorrectAnswers: prevUser.totalCorrectAnswers }
             : {}),
-          ...(typeof prevUser?.examDate === 'string' ? { examDate: prevUser.examDate } : {}),
-          ...(typeof prevUser?.examTitle === 'string' ? { examTitle: prevUser.examTitle } : {}),
-          ...(prevUser?.preferredTutorStyle ? { preferredTutorStyle: prevUser.preferredTutorStyle } : {}),
-          ...(prevUser?.siwesProfile ? { siwesProfile: prevUser.siwesProfile } : {}),
+          ...(typeof prevUser?.examDate === 'string' && prevUser.examDate.length <= 30
+            ? { examDate: prevUser.examDate }
+            : {}),
+          ...(typeof prevUser?.examTitle === 'string' && prevUser.examTitle.length <= 100
+            ? { examTitle: prevUser.examTitle }
+            : {}),
+          ...(validTutorStyle ? { preferredTutorStyle: validTutorStyle } : {}),
+          ...(validSiwesProfile ? { siwesProfile: validSiwesProfile } : {}),
           onboarded: true,
-          createdAt: typeof prevUser?.createdAt === 'string' && prevUser.createdAt ? prevUser.createdAt : now,
+          createdAt: (hasNonEmptyValue(prevUser?.createdAt) ? prevUser!.createdAt : now) as string,
           updatedAt: now,
         };
         finalPrivateDoc = nextPrivateDoc;
@@ -1015,24 +1081,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             typeof prevProf?.bannerUrl === 'string' ? prevProf.bannerUrl.slice(0, 1000) : '',
           isNigerianStudent: true,
           verifiedStudent: Boolean(prevProf?.verifiedStudent),
-          starsReceived:
-            typeof prevProf?.starsReceived === 'number' && prevProf.starsReceived >= 0
-              ? prevProf.starsReceived
-              : 0,
-          referralsCount:
-            typeof prevProf?.referralsCount === 'number' && prevProf.referralsCount >= 0
-              ? prevProf.referralsCount
-              : 0,
-          followersCount:
-            typeof prevProf?.followersCount === 'number' && prevProf.followersCount >= 0
-              ? prevProf.followersCount
-              : 0,
-          followingCount:
-            typeof prevProf?.followingCount === 'number' && prevProf.followingCount >= 0
-              ? prevProf.followingCount
-              : 0,
+          starsReceived: isFiniteNonNeg(prevProf?.starsReceived) ? prevProf.starsReceived : 0,
+          referralsCount: isFiniteNonNeg(prevProf?.referralsCount) ? prevProf.referralsCount : 0,
+          followersCount: isFiniteNonNeg(prevProf?.followersCount) ? prevProf.followersCount : 0,
+          followingCount: isFiniteNonNeg(prevProf?.followingCount) ? prevProf.followingCount : 0,
           role: prevProf?.role === 'admin' ? 'admin' : nextRole,
-          joinedAt: typeof prevProf?.joinedAt === 'string' && prevProf.joinedAt ? prevProf.joinedAt : now,
+          joinedAt: (hasNonEmptyValue(prevProf?.joinedAt) ? prevProf!.joinedAt : now) as string,
           updatedAt: now,
         };
         finalProfileDoc = nextProfileDoc;
@@ -1055,11 +1109,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
     } catch (err) {
+      let blamedPath = activeWritePath;
+      const errCode = String((err as { code?: string })?.code || '');
+      if (errCode === 'permission-denied') {
+        try {
+          await setDoc(doc(db, 'users', user.uid), {
+            ...finalPrivateDoc,
+            onboarded: prevUserWasOnboarded,
+          });
+          if (!claimWasSkipped) {
+            try {
+              const probeUnameRef = doc(db, 'usernames', cleanUsername);
+              await setDoc(probeUnameRef, {
+                uid: user.uid,
+                username: cleanUsername,
+                createdAt: now,
+              });
+              await deleteDoc(probeUnameRef).catch(() => {});
+              blamedPath = profilePath;
+            } catch {
+              blamedPath = usernamePath;
+            }
+          } else {
+            blamedPath = profilePath;
+          }
+        } catch {
+          blamedPath = userPath;
+        }
+      }
       const mapped = mapFirestoreStepError(
         'profile-create',
         err,
-        `Could not finish onboarding at ${activeWritePath}. Try again.`,
-        activeWritePath
+        `Could not finish onboarding at ${blamedPath}. Try again.`,
+        blamedPath
       );
       throw new Error(mapped.friendlyMessage);
     }

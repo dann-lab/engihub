@@ -1,6 +1,5 @@
-const CACHE_NAME = 'nigine-shell-v1';
+const CACHE_NAME = 'nigine-shell-v2';
 const SHELL_ASSETS = [
-  '/',
   '/offline.html',
   '/manifest.webmanifest',
   '/icon.svg',
@@ -31,9 +30,8 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request).catch(async () => {
-        const cachedIndex = await caches.match('/');
-        return cachedIndex || caches.match('/offline.html');
+      fetch(request, { cache: 'no-cache' }).catch(async () => {
+        return caches.match('/offline.html');
       })
     );
     return;
