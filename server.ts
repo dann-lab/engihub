@@ -17,6 +17,8 @@ import { executeSiwesMatch } from './netlify/functions/siwes-match.mjs';
 // @ts-ignore
 import { executeLogbookHelp } from './netlify/functions/logbook-help.mjs';
 // @ts-ignore
+import { executeHelpNotify } from './netlify/functions/help-notify.mjs';
+// @ts-ignore
 import { mapAiError } from './netlify/functions/_shared/aiCore.mjs';
 
 dotenv.config();
@@ -116,6 +118,7 @@ mountFunction('/api/notes-chat', executeNotesChat);
 mountFunction('/api/cbt-generate', executeCbtGenerate);
 mountFunction('/api/siwes-match', executeSiwesMatch);
 mountFunction('/api/logbook-help', executeLogbookHelp);
+mountFunction('/api/help-notify', executeHelpNotify);
 
 // Catch unknown /api/* routes with JSON 404 (never fall through to index.html)
 app.all('/api/*', (_req, res) => {

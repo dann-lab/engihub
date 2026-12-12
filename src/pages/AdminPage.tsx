@@ -6,11 +6,16 @@ import {
   BookOpen,
   Briefcase,
   Check,
+  Clock,
   Edit3,
   FileText,
   Flag,
   ImagePlus,
+  LifeBuoy,
+  Mail,
   Plus,
+  Search,
+  Send,
   Shield,
   Trash2,
   X,
@@ -20,6 +25,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  increment,
   onSnapshot,
   setDoc,
   updateDoc,
@@ -32,14 +38,45 @@ import {
   CmsContent,
   CmsContentType,
   EngineeringCourse,
+  HelpTicket,
+  HelpTicketReply,
+  HelpTicketStatus,
   ModerationReport,
   SiwesPlacement,
   VerificationRequest,
 } from '../types';
-import { compressImageFile, uploadImageToStorage } from '../lib/imageUtils';
-import { formatFullDate, slugify } from '../lib/moderation';
+import { compressImageFile, uploadImageToStorage, useResolvedMediaUrl } from '../lib/imageUtils';
+import { formatFullDate, formatRelativeTime, slugify } from '../lib/moderation';
 import { Breadcrumbs } from '../components/ui/Breadcrumbs';
 import { ENGINEERING_DISCIPLINES, ENGINEERING_LEVELS } from '../data/universities';
+
+interface ContactInquiry {
+  id: string;
+  name: string;
+  email: string;
+  university?: string;
+  subject: string;
+  message: string;
+  status: string;
+  createdAt: string;
+}
+
+function ResolvedStudentIdLink({ url }: { url: string }) {
+  const resolved = useResolvedMediaUrl(url);
+  if (!resolved) {
+    return <span className="text-xs text-slate-400">Loading ID photo...</span>;
+  }
+  return (
+    <a
+      href={resolved}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-block text-xs font-semibold text-[#E85D04] hover:underline"
+    >
+      Inspect uploaded Student ID photo →
+    </a>
+  );
+}
 
 const EMPTY_FORM: Partial<CmsContent> = {
   type: 'blog',
@@ -63,7 +100,7 @@ const EMPTY_FORM: Partial<CmsContent> = {
 export function AdminPage() {
   const { firebaseUser, isAdmin, loading } = useAuth();
   const { toast } = useToast();
-  const [tab, setTab] = useState<'cms' | 'siwes' | 'cbt' | 'courses' | 'moderation' | 'verifications'>('cms');
+  const [tab, setTab] = useState<'cms' | 'tickets' | 'siwes' | 'cbt' | 'courses' | 'moderation' | 'verifications'>('cms');
 
   const [cmsList, setCmsList] = useState<CmsContent[]>([]);
   const [reports, setReports] = useState<ModerationReport[]>([]);
@@ -71,6 +108,16 @@ export function AdminPage() {
   const [siwesList, setSiwesList] = useState<SiwesPlacement[]>([]);
   const [cbtList, setCbtList] = useState<CbtSet[]>([]);
   const [courseList, setCourseList] = useState<EngineeringCourse[]>([]);
+  const [helpTickets, setHelpTickets] = useState<HelpTicket[]>([]);
+  const [contactMessages, setContactMessages] = useState<ContactInquiry[]>([]);
+
+  // Help Desk inbox state
+  const [ticketFilter, setTicketFilter] = useState<'all' | HelpTicketStatus>('all');
+  const [ticketSearch, setTicketSearch] = useState('');
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
+  const [ticketReplies, setTicketReplies] = useState<HelpTicketReply[]>([]);
+  const [adminReplyText, setAdminReplyText] = useState('');
+  const [sendingReply, setSendingReply] = useState(false);
 
   // Course quick-add state
   const [courseCode, setCourseCode] = useState('');
@@ -125,6 +172,20 @@ export function AdminPage() {
           .sort((a, b) => a.code.localeCompare(b.code))
       );
     });
+    const unsubTickets = onSnapshot(collection(db, 'helpTickets'), (snap) => {
+      const docs = snap.docs
+        .map((d) => ({ id: d.id, ...(d.data() as Omit<HelpTicket, 'id'>) }))
+        .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      setHelpTickets(docs);
+      setSelectedTicketId((prev) => (prev && docs.some((t) => t.id === prev) ? prev : docs[0]?.id || null));
+    });
+    const unsubContacts = onSnapshot(collection(db, 'contact_messages'), (snap) => {
+      setContactMessages(
+        snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<ContactInquiry, 'id'>) }))
+          .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+      );
+    });
     return () => {
       unsubCms();
       unsubRep();
@@ -132,8 +193,25 @@ export function AdminPage() {
       unsubSiwes();
       unsubCbt();
       unsubCourses();
+      unsubTickets();
+      unsubContacts();
     };
   }, [isAdmin]);
+
+  useEffect(() => {
+    if (!isAdmin || !selectedTicketId) {
+      setTicketReplies([]);
+      return;
+    }
+    const unsub = onSnapshot(collection(db, 'helpTickets', selectedTicketId, 'replies'), (snap) => {
+      setTicketReplies(
+        snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<HelpTicketReply, 'id'>) }))
+          .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+      );
+    });
+    return unsub;
+  }, [isAdmin, selectedTicketId]);
 
   if (loading) {
     return <div className="max-w-5xl mx-auto p-12 text-center text-sm text-slate-500">Checking permissions...</div>;
@@ -296,6 +374,7 @@ export function AdminPage() {
       <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 text-xs font-semibold">
         {[
           { id: 'cms', label: `Content CMS (${cmsList.length})`, icon: FileText },
+          { id: 'tickets', label: `Help Desk (${helpTickets.filter((t) => t.status === 'open').length} open)`, icon: LifeBuoy },
           { id: 'siwes', label: `SIWES Approvals (${siwesList.filter((s) => s.status === 'pending').length})`, icon: Briefcase },
           { id: 'cbt', label: `CBT Bank (${cbtList.length})`, icon: Zap },
           { id: 'courses', label: `Courses (${courseList.length})`, icon: BookOpen },
@@ -319,6 +398,285 @@ export function AdminPage() {
           );
         })}
       </div>
+
+      {/* TAB: HELP DESK ADMIN INBOX */}
+      {tab === 'tickets' && (() => {
+        const filteredTickets = helpTickets.filter((t) => {
+          if (ticketFilter !== 'all' && t.status !== ticketFilter) return false;
+          const q = ticketSearch.trim().toLowerCase();
+          if (!q) return true;
+          return `${t.ticketNumber} ${t.senderName} ${t.senderEmail} ${t.senderUsername || ''} ${t.subject} ${t.message} ${t.category}`
+            .toLowerCase()
+            .includes(q);
+        });
+        const activeTicket = helpTickets.find((t) => t.id === selectedTicketId) || null;
+
+        const handleStatusChange = async (ticket: HelpTicket, nextStatus: HelpTicketStatus) => {
+          try {
+            await updateDoc(doc(db, 'helpTickets', ticket.id), {
+              status: nextStatus,
+              updatedAt: new Date().toISOString(),
+            });
+            toast(`Ticket #${ticket.ticketNumber} marked ${nextStatus.replace('_', ' ')}.`, 'success');
+          } catch {
+            toast('Could not update ticket status.', 'error');
+          }
+        };
+
+        const handleAdminReply = async (e: React.FormEvent) => {
+          e.preventDefault();
+          if (!activeTicket || !firebaseUser) return;
+          const clean = adminReplyText.trim();
+          if (!clean) return;
+          setSendingReply(true);
+          const now = new Date().toISOString();
+          const replyId = `rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          try {
+            await setDoc(doc(db, 'helpTickets', activeTicket.id, 'replies', replyId), {
+              ticketId: activeTicket.id,
+              authorUid: firebaseUser.uid,
+              authorName: 'NIGINE Admin',
+              authorRole: 'admin',
+              message: clean,
+              createdAt: now,
+            });
+            await updateDoc(doc(db, 'helpTickets', activeTicket.id), {
+              status: activeTicket.status === 'open' ? 'in_progress' : activeTicket.status,
+              lastReplyBy: 'admin',
+              lastReplyAt: now,
+              replyCount: increment(1),
+              updatedAt: now,
+            });
+            await setDoc(doc(db, 'notifications', `tkt_${activeTicket.id}_${Date.now()}`), {
+              recipientUid: activeTicket.senderUid,
+              actorUid: firebaseUser.uid,
+              actorName: 'NIGINE Admin',
+              actorUsername: 'nigine_admin',
+              type: 'ticket_reply',
+              ticketId: activeTicket.id,
+              preview: `#${activeTicket.ticketNumber}: ${clean.slice(0, 140)}`,
+              read: false,
+              createdAt: now,
+            });
+            setAdminReplyText('');
+            toast('Reply sent and student notified.', 'success');
+          } catch (err) {
+            console.error('[AdminPage] ticket reply error:', err);
+            toast('Could not send reply right now.', 'error');
+          } finally {
+            setSendingReply(false);
+          }
+        };
+
+        return (
+          <div className="space-y-8">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap gap-2 text-xs font-semibold">
+                {(['all', 'open', 'in_progress', 'resolved'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setTicketFilter(st)}
+                    className={`px-3 py-1.5 rounded-lg border transition-colors ${
+                      ticketFilter === st
+                        ? 'border-[#E85D04] bg-[#E85D04]/10 text-[#E85D04]'
+                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {st === 'all' ? 'All' : st === 'in_progress' ? 'In Progress' : st[0].toUpperCase() + st.slice(1)}
+                  </button>
+                ))}
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="search"
+                  value={ticketSearch}
+                  onChange={(e) => setTicketSearch(e.target.value)}
+                  placeholder="Search ticket #, student, email..."
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent pl-9 pr-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            {filteredTickets.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-10 text-center text-sm text-slate-500">
+                No Help Desk tickets match the selected filter.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-5 space-y-2.5 max-h-[620px] overflow-y-auto pr-1">
+                  {filteredTickets.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setSelectedTicketId(t.id)}
+                      className={`w-full text-left rounded-xl border p-4 space-y-1.5 transition-colors ${
+                        activeTicket?.id === t.id
+                          ? 'border-[#E85D04] bg-[#E85D04]/5 dark:bg-[#E85D04]/10'
+                          : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                        <span className="font-bold text-[#E85D04]">#{t.ticketNumber}</span>
+                        <span
+                          className={
+                            t.status === 'resolved'
+                              ? 'text-emerald-500 font-semibold'
+                              : t.status === 'in_progress'
+                                ? 'text-amber-500 font-semibold'
+                                : 'text-rose-500 font-semibold'
+                          }
+                        >
+                          {t.status.replace('_', ' ').toUpperCase()}
+                        </span>
+                      </div>
+                      <p className="font-display font-bold text-sm text-slate-950 dark:text-white line-clamp-1">
+                        {t.subject}
+                      </p>
+                      <p className="text-xs text-slate-500 truncate">
+                        {t.senderName} ({t.senderEmail})
+                      </p>
+                      <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                        <span>{t.category}</span>
+                        <span>{formatRelativeTime(t.updatedAt)}</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                {activeTicket && (
+                  <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 sm:p-6 space-y-5 h-fit">
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+                      <div className="space-y-1">
+                        <p className="font-mono text-xs text-[#E85D04] font-bold">
+                          #{activeTicket.ticketNumber} · {activeTicket.category}
+                        </p>
+                        <h2 className="font-display font-extrabold text-xl text-slate-950 dark:text-white">
+                          {activeTicket.subject}
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                          From <strong>{activeTicket.senderName}</strong>
+                          {activeTicket.senderUsername ? ` (@${activeTicket.senderUsername})` : ''} · {activeTicket.senderEmail}
+                          {activeTicket.university ? ` · ${activeTicket.university}` : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {(['open', 'in_progress', 'resolved'] as HelpTicketStatus[]).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => void handleStatusChange(activeTicket, st)}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-mono font-semibold border transition-colors ${
+                              activeTicket.status === st
+                                ? 'bg-[#E85D04] border-[#E85D04] text-white'
+                                : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {st === 'in_progress' ? 'In Progress' : st[0].toUpperCase() + st.slice(1)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl bg-slate-50 dark:bg-[#0D1117] border border-slate-200 dark:border-slate-800 p-4 space-y-1.5">
+                      <div className="flex items-center justify-between text-xs font-mono text-slate-500">
+                        <span className="font-semibold text-slate-800 dark:text-slate-200">
+                          Student Message
+                        </span>
+                        <span>{formatFullDate(activeTicket.createdAt)}</span>
+                      </div>
+                      <p className="text-sm text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">
+                        {activeTicket.message}
+                      </p>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <p className="font-mono text-[11px] uppercase tracking-wider text-slate-500">
+                        Replies ({ticketReplies.length})
+                      </p>
+                      {ticketReplies.map((rep) => (
+                        <div
+                          key={rep.id}
+                          className={`rounded-xl p-3.5 border space-y-1 ${
+                            rep.authorRole === 'admin'
+                              ? 'border-emerald-500/30 bg-emerald-500/5'
+                              : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D1117]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              {rep.authorName} ({rep.authorRole})
+                            </span>
+                            <span>{formatRelativeTime(rep.createdAt)}</span>
+                          </div>
+                          <p className="text-sm text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
+                            {rep.message}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <form onSubmit={handleAdminReply} className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                      <textarea
+                        rows={3}
+                        required
+                        maxLength={4000}
+                        value={adminReplyText}
+                        onChange={(e) => setAdminReplyText(e.target.value)}
+                        placeholder="Reply to student (automatically notifies them in-app and shows in /tickets)..."
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3.5 py-2.5 text-sm"
+                      />
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={sendingReply || !adminReplyText.trim()}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#E85D04] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d15203] disabled:opacity-50"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          {sendingReply ? 'Sending...' : 'Send Admin Reply'}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* General Public Contact Inquiries */}
+            <div className="space-y-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+              <h3 className="font-display font-bold text-base text-slate-950 dark:text-white inline-flex items-center gap-2">
+                <Mail className="w-4 h-4 text-[#E85D04]" /> Public Contact Form Inquiries ({contactMessages.length})
+              </h3>
+              {contactMessages.length === 0 ? (
+                <p className="text-xs text-slate-500">No public contact inquiries yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {contactMessages.map((m) => (
+                    <div
+                      key={m.id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-4 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between text-[11px] font-mono text-slate-500">
+                        <span>{m.email}</span>
+                        <span>{formatRelativeTime(m.createdAt)}</span>
+                      </div>
+                      <p className="font-display font-bold text-sm text-slate-950 dark:text-white">
+                        {m.subject}
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        {m.name}{m.university ? ` · ${m.university}` : ''}
+                      </p>
+                      <p className="text-xs text-slate-500 whitespace-pre-wrap">{m.message}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* TAB 1: CMS EDITOR & LIST */}
       {tab === 'cms' && (
@@ -672,16 +1030,7 @@ export function AdminPage() {
                       School Email: {req.schoolEmail}
                     </p>
                   )}
-                  {req.idPhotoUrl && (
-                    <a
-                      href={req.idPhotoUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-block text-xs font-semibold text-[#E85D04] hover:underline"
-                    >
-                      Inspect uploaded Student ID photo →
-                    </a>
-                  )}
+                  {req.idPhotoUrl && <ResolvedStudentIdLink url={req.idPhotoUrl} />}
                 </div>
 
                 {req.status === 'pending' && (

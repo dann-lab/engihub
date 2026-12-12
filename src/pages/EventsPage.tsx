@@ -28,7 +28,7 @@ export function EventsPage() {
   const handleRsvp = async (eventId: string) => {
     if (!firebaseUser) {
       toast('Sign in to RSVP and save campus events to your profile.', 'info');
-      navigate('/auth');
+      navigate('/login');
       return;
     }
     try {

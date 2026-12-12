@@ -171,7 +171,7 @@ export function MessagesPage() {
           <p className="text-sm text-slate-500">
             Sign in to chat in real time with mutual engineering connections.
           </p>
-          <Link to="/auth" className="inline-block rounded-lg bg-[#E85D04] px-5 py-2.5 text-xs font-semibold text-white">
+          <Link to="/login" className="inline-block rounded-lg bg-[#E85D04] px-5 py-2.5 text-xs font-semibold text-white">
             Sign In
           </Link>
         </div>

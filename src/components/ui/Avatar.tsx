@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { getInitials } from '../../lib/moderation';
+import { useResolvedMediaUrl } from '../../lib/imageUtils';
 
 interface AvatarProps {
   src?: string;
@@ -35,17 +36,17 @@ function pickColorClass(name: string): string {
 }
 
 export function Avatar({ src, name, size = 'md', className = '' }: AvatarProps) {
+  const resolvedSrc = useResolvedMediaUrl(src);
   const [failed, setFailed] = useState(false);
 
-  // Reset fallback if a new avatar URL is uploaded
   useEffect(() => {
     setFailed(false);
-  }, [src]);
+  }, [resolvedSrc]);
 
-  if (src && !failed) {
+  if (resolvedSrc && !failed) {
     return (
       <img
-        src={src}
+        src={resolvedSrc}
         alt={`${name}'s profile photo`}
         loading="lazy"
         referrerPolicy="no-referrer"

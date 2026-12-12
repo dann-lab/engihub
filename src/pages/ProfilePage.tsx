@@ -42,7 +42,7 @@ import { CommunityShell } from '../components/community/CommunityShell';
 import { Avatar } from '../components/ui/Avatar';
 import { PostCard } from '../components/community/PostCard';
 import { ImageCropModal, CropMode } from '../components/community/ImageCropModal';
-import { uploadImageWithProgress } from '../lib/imageUtils';
+import { uploadProfileOrCoverImage, useResolvedMediaUrl } from '../lib/imageUtils';
 import { downloadDataUrl, generateBrandedQR } from '../lib/qrUtils';
 import { ENGINEERING_DISCIPLINES, LEVELS } from '../data/universities';
 
@@ -75,6 +75,7 @@ export function ProfilePage() {
   const [editDiscipline, setEditDiscipline] = useState('');
   const [editLevel, setEditLevel] = useState<EngineeringLevel>('300L');
 
+  const resolvedBannerUrl = useResolvedMediaUrl(viewedProfile?.bannerUrl);
   const isOwn = Boolean(firebaseUser && viewedProfile && firebaseUser.uid === viewedProfile.uid);
 
   useEffect(() => {
@@ -187,32 +188,22 @@ export function ProfilePage() {
       throw new Error('Please sign in to upload photos.');
     }
     const isCover = cropModalMode === 'cover';
-    const path = isCover
-      ? `users/${firebaseUser.uid}/cover.jpg`
-      : `users/${firebaseUser.uid}/avatar.jpg`;
-
-    const { url, provider } = await uploadImageWithProgress(path, blob, onProgress);
-    const cacheBustedUrl = url.includes('?') ? `${url}&v=${Date.now()}` : `${url}?v=${Date.now()}`;
+    const { url } = await uploadProfileOrCoverImage(
+      firebaseUser.uid,
+      isCover ? 'cover' : 'avatar',
+      blob,
+      onProgress
+    );
 
     if (isCover) {
-      await updateMyProfile({ bannerUrl: cacheBustedUrl });
+      await updateMyProfile({ bannerUrl: url });
       setBannerFailed(false);
-      setViewedProfile((prev) => (prev ? { ...prev, bannerUrl: cacheBustedUrl } : prev));
-      toast(
-        provider === 'cloudinary'
-          ? 'Cover picture updated (via backup image host).'
-          : 'Cover picture updated!',
-        'success'
-      );
+      setViewedProfile((prev) => (prev ? { ...prev, bannerUrl: url } : prev));
+      toast('Cover picture updated!', 'success');
     } else {
-      await updateMyProfile({ avatarUrl: cacheBustedUrl });
-      setViewedProfile((prev) => (prev ? { ...prev, avatarUrl: cacheBustedUrl } : prev));
-      toast(
-        provider === 'cloudinary'
-          ? 'Profile picture updated (via backup image host).'
-          : 'Profile picture updated!',
-        'success'
-      );
+      await updateMyProfile({ avatarUrl: url });
+      setViewedProfile((prev) => (prev ? { ...prev, avatarUrl: url } : prev));
+      toast('Profile picture updated!', 'success');
     }
   };
 
@@ -307,9 +298,9 @@ export function ProfilePage() {
     <CommunityShell>
       {/* Cover Banner with Default Engineering Blueprint Pattern & Broken-URL Fallback */}
       <div className="relative h-36 sm:h-44 bg-[#0D1117] blueprint-grid overflow-hidden">
-        {viewedProfile.bannerUrl && !bannerFailed ? (
+        {resolvedBannerUrl && !bannerFailed ? (
           <img
-            src={viewedProfile.bannerUrl}
+            src={resolvedBannerUrl}
             alt="Profile cover"
             onError={() => setBannerFailed(true)}
             className="w-full h-full object-cover"

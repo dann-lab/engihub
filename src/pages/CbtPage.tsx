@@ -414,7 +414,7 @@ export default function CbtPage() {
   const handleGenerateAiCbt = async (overrideTopic?: string) => {
     if (!firebaseUser) {
       addToast('Sign in to your NIGINE account to generate AI CBT sets.', 'warning');
-      navigate('/auth');
+      navigate('/login');
       return;
     }
     const targetTopic = (overrideTopic ?? genTopic).trim() || `${genCourse} Core Exam Topics`;

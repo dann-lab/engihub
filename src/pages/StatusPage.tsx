@@ -5,15 +5,18 @@ import {
   CheckCircle2,
   Database,
   HardDrive,
+  Image as ImageIcon,
   KeyRound,
+  LifeBuoy,
   RefreshCw,
   Server,
   Shield,
   UserCheck,
   XCircle,
 } from 'lucide-react';
-import { doc, getDocFromServer } from 'firebase/firestore';
+import { collection, doc, getDocFromServer, getDocs } from 'firebase/firestore';
 import {
+  ADMIN_EMAIL,
   auth,
   db,
   firebaseConfigSource,
@@ -25,6 +28,7 @@ import {
 import { apiGet } from '../lib/api';
 import {
   isCloudinaryConfigured,
+  runFirestoreMediaDiagnosticsTest,
   runStorageDiagnosticsUploadTest,
 } from '../lib/imageUtils';
 import { useAuth } from '../context/AuthContext';
@@ -81,6 +85,12 @@ export function StatusPage() {
     summary: 'Waiting...',
     detail: '',
   });
+  const [mediaUploadCheck, setMediaUploadCheck] = useState<CheckResult>({
+    status: 'idle',
+    summary: 'Waiting...',
+    detail: '',
+  });
+  const [ticketStats, setTicketStats] = useState<{ open: number; inProgress: number; resolved: number } | null>(null);
 
   const runDiagnostics = useCallback(async () => {
     setRunning(true);
@@ -189,10 +199,42 @@ export function StatusPage() {
         });
       }
 
-      // 5. Firebase Storage live upload + delete test + Cloudinary fallback status
+      // 5. Profile & Cover Upload (Firestore Media < 150 KB, no Storage dependency)
+      setMediaUploadCheck({
+        status: 'checking',
+        summary: 'Running Firestore media probe...',
+        detail: 'Testing compressed JPEG write, read-back, and delete under users/{uid}/media/test_probe',
+      });
+      const mediaProbe = await runFirestoreMediaDiagnosticsTest();
+      setMediaUploadCheck({
+        status: mediaProbe.ok ? 'ok' : 'error',
+        summary: mediaProbe.ok
+          ? `Ready (${mediaProbe.latencyMs} ms)`
+          : 'Firestore media upload failed',
+        detail: mediaProbe.message,
+      });
+
+      // 6. Help Desk Ticket stats
+      try {
+        const ticketSnap = await getDocs(collection(db, 'helpTickets'));
+        let open = 0;
+        let inProgress = 0;
+        let resolved = 0;
+        ticketSnap.forEach((d) => {
+          const st = d.data()?.status;
+          if (st === 'resolved') resolved++;
+          else if (st === 'in_progress') inProgress++;
+          else open++;
+        });
+        setTicketStats({ open, inProgress, resolved });
+      } catch {
+        setTicketStats(null);
+      }
+
+      // 7. Optional Firebase Storage / Cloudinary status
       setStorageCheck({
         status: 'checking',
-        summary: 'Running upload + delete test...',
+        summary: 'Checking optional Storage bucket...',
         detail: `Bucket: ${storageBucketName || '(not set)'}`,
       });
       const cloudReady = isCloudinaryConfigured();
@@ -201,20 +243,16 @@ export function StatusPage() {
         setStorageCheck({
           status: 'ok',
           summary: `Upload & delete passed (${probe.latencyMs} ms)`,
-          detail: `Bucket: ${probe.bucket} · Test JPEG uploaded to users/{uid}/_status_probe.jpg and deleted cleanly.${
+          detail: `Bucket: ${probe.bucket} · Optional Firebase Storage is active.${
             cloudReady ? ' · Cloudinary fallback also configured.' : ''
           }`,
         });
       } else {
         setStorageCheck({
-          status: cloudReady ? 'warn' : 'error',
-          summary: probe.errorCode ? `Failed (${probe.errorCode})` : 'Upload test failed',
-          detail: `Bucket: ${probe.bucket} · ${probe.friendlyMessage || probe.errorMessage || 'Unknown error'}${
-            probe.errorMessage ? ` [Raw: ${probe.errorMessage}]` : ''
-          }${
-            cloudReady
-              ? ' · Cloudinary unsigned fallback is configured and will handle user uploads automatically.'
-              : ' · Publish storage.rules, apply cors.json, or set Cloudinary fallback env vars.'
+          status: 'warn',
+          summary: 'Optional Storage inactive (Firestore media active)',
+          detail: `Bucket: ${probe.bucket} · Profile avatars and covers automatically use Firestore media (<150 KB compressed JPEG) without requiring Firebase Storage.${
+            cloudReady ? ' · Cloudinary fallback is also configured.' : ''
           }`,
         });
       }
@@ -262,7 +300,8 @@ export function StatusPage() {
   const cards = [
     { label: 'Firebase Auth', icon: UserCheck, check: authCheck },
     { label: 'Firestore Reachable', icon: Database, check: firestoreCheck },
-    { label: 'Firebase Storage (Live Upload + Delete)', icon: HardDrive, check: storageCheck },
+    { label: 'Profile & Cover Upload (Firestore Media)', icon: ImageIcon, check: mediaUploadCheck },
+    { label: 'Optional Object Storage', icon: HardDrive, check: storageCheck },
     { label: 'Server Functions (/api/health)', icon: Server, check: functionsCheck },
     { label: 'Server AI Key (GEMINI_API_KEY)', icon: KeyRound, check: aiKeyCheck },
   ];
@@ -349,6 +388,33 @@ export function StatusPage() {
           </span>
           <span className="font-mono font-bold text-slate-950 dark:text-white">
             {lastChecked || 'Running...'}
+          </span>
+        </div>
+        <div>
+          <span className="font-mono uppercase text-[10px] text-slate-500 block">
+            Configured Admin Email
+          </span>
+          <span className="font-mono font-bold text-slate-950 dark:text-white break-all">
+            {ADMIN_EMAIL}
+          </span>
+        </div>
+        <div>
+          <span className="font-mono uppercase text-[10px] text-slate-500 block">
+            Active Signed-In Admin
+          </span>
+          <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 break-all">
+            {firebaseUser.email || 'Unknown'} ({firebaseUser.uid})
+          </span>
+        </div>
+        <div>
+          <span className="font-mono uppercase text-[10px] text-slate-500 block">
+            Help Desk Tickets
+          </span>
+          <span className="font-mono font-bold text-slate-950 dark:text-white inline-flex items-center gap-1.5">
+            <LifeBuoy className="w-3.5 h-3.5 text-[#E85D04]" />
+            {ticketStats
+              ? `${ticketStats.open} open · ${ticketStats.inProgress} in progress · ${ticketStats.resolved} resolved`
+              : 'Loading...'}
           </span>
         </div>
       </div>

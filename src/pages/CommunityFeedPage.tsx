@@ -161,7 +161,7 @@ export function CommunityFeedPage() {
             </p>
           </div>
           <Link
-            to="/auth"
+            to="/login"
             className="rounded-lg bg-[#E85D04] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d15203] whitespace-nowrap text-center"
           >
             Sign In to Post

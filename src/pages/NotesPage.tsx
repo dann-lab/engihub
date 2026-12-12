@@ -160,7 +160,7 @@ export default function NotesPage() {
     e.preventDefault();
     if (!firebaseUser) {
       addToast('Sign in to your NIGINE account to upload notes.', 'warning');
-      navigate('/auth');
+      navigate('/login');
       return;
     }
 
@@ -477,7 +477,7 @@ export default function NotesPage() {
             Your uploaded lecture files are private to your account only and can be permanently deleted anytime.
           </span>
           {!firebaseUser && (
-            <Link to="/auth" className="font-semibold text-signal-600 dark:text-signal-400 hover:underline">
+            <Link to="/login" className="font-semibold text-signal-600 dark:text-signal-400 hover:underline">
               Sign in to upload
             </Link>
           )}

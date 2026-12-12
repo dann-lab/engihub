@@ -123,10 +123,51 @@ export interface AppNotification {
   actorUid: string;
   actorName: string;
   actorUsername: string;
-  type: 'star' | 'reply' | 'follow' | 'mention' | 'repost' | 'invite' | 'verified';
+  type: 'star' | 'reply' | 'follow' | 'mention' | 'repost' | 'invite' | 'verified' | 'ticket_reply';
   postId?: string;
+  ticketId?: string;
   preview?: string;
   read: boolean;
+  createdAt: string;
+}
+
+export type HelpTicketStatus = 'open' | 'in_progress' | 'resolved';
+
+export type HelpTicketCategory =
+  | 'account'
+  | 'bug'
+  | 'tutor_notes'
+  | 'cbt'
+  | 'siwes'
+  | 'verification'
+  | 'other';
+
+export interface HelpTicket {
+  id: string;
+  ticketNumber: string;
+  senderUid: string;
+  senderName: string;
+  senderEmail: string;
+  senderUsername?: string;
+  university?: string;
+  category: HelpTicketCategory;
+  subject: string;
+  message: string;
+  status: HelpTicketStatus;
+  replyCount?: number;
+  lastReplyAt?: string;
+  lastReplyBy?: 'student' | 'admin';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface HelpTicketReply {
+  id: string;
+  ticketId: string;
+  authorUid: string;
+  authorName: string;
+  authorRole: 'student' | 'admin';
+  message: string;
   createdAt: string;
 }
 

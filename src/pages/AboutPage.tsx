@@ -102,13 +102,25 @@ export function AboutPage() {
           ))}
         </div>
 
-        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap gap-3">
+        <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <Link
-            to="/auth"
+            to="/signup"
             className="inline-flex items-center gap-2 rounded-lg bg-[#E85D04] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#d15203] transition-colors"
           >
             Join Your Campus Network <ArrowRight className="w-4 h-4" />
           </Link>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Created and engineered by{' '}
+            <a
+              href="https://dannisflow.netlify.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-slate-800 dark:text-slate-200 hover:text-[#E85D04] underline underline-offset-2"
+            >
+              Dannistec
+            </a>
+            .
+          </p>
         </div>
       </section>
     </div>

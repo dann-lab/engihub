@@ -25,7 +25,8 @@ const EXTRA_MOBILE_LINKS = [
   { label: 'Campus Events', to: '/events' },
   { label: 'Field Notes & Blog', to: '/blog' },
   { label: 'About NIGINE', to: '/about' },
-  { label: 'Contact', to: '/contact' },
+  { label: 'Contact & Help Desk', to: '/contact' },
+  { label: 'My Help Tickets', to: '/tickets' },
 ];
 
 export function Navbar() {
@@ -158,12 +159,20 @@ export function Navbar() {
                 </Link>
               </div>
             ) : (
-              <Link
-                to="/login"
-                className="hidden sm:inline-flex items-center rounded-lg bg-[#E85D04] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#d15203] transition-colors whitespace-nowrap"
-              >
-                Join Community
-              </Link>
+              <div className="hidden sm:flex items-center gap-2">
+                <Link
+                  to="/login"
+                  className="inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-[#E85D04] transition-colors whitespace-nowrap"
+                >
+                  Sign in
+                </Link>
+                <Link
+                  to="/signup"
+                  className="inline-flex items-center rounded-lg bg-[#E85D04] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#d15203] transition-colors whitespace-nowrap"
+                >
+                  Join Community
+                </Link>
+              </div>
             )}
 
             <button
@@ -236,12 +245,20 @@ export function Navbar() {
                     </Link>
                   </>
                 ) : (
-                  <Link
-                    to="/login"
-                    className="w-full text-center rounded-lg bg-[#E85D04] px-4 py-3 text-sm font-semibold text-white"
-                  >
-                    Sign in or Join NIGINE
-                  </Link>
+                  <div className="w-full grid grid-cols-2 gap-2.5">
+                    <Link
+                      to="/login"
+                      className="text-center rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-3 text-sm font-semibold text-slate-900 dark:text-slate-100"
+                    >
+                      Sign in
+                    </Link>
+                    <Link
+                      to="/signup"
+                      className="text-center rounded-lg bg-[#E85D04] px-4 py-3 text-sm font-semibold text-white"
+                    >
+                      Join Community
+                    </Link>
+                  </div>
                 )}
               </div>
             </nav>

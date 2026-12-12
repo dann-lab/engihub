@@ -55,7 +55,7 @@ export function PostCard({
   const handleStar = async () => {
     if (!firebaseUser || !profile) {
       toast('Sign in to star student posts.', 'info');
-      navigate('/auth');
+      navigate('/login');
       return;
     }
     const next = !isStarred;
@@ -118,7 +118,7 @@ export function PostCard({
   const handleRepost = async () => {
     if (!firebaseUser || !profile) {
       toast('Sign in to repost.', 'info');
-      navigate('/auth');
+      navigate('/login');
       return;
     }
     try {

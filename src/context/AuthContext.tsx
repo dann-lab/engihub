@@ -46,11 +46,18 @@ import {
 import {
   SESSION_EXPIRED_EVENT,
   clearAllUserClientStorage,
+  clearSessionHintCache,
+  getWasSignedInHint,
+  readCachedSessionHint,
   registerFirestoreListener,
+  setWasSignedInHint,
   unsubscribeAllFirestoreListeners,
+  writeCachedSessionHint,
 } from '../lib/sessionCleanup';
 
 export type AuthStatus = 'loading' | 'signedIn' | 'signedOut';
+
+const AUTH_CHECK_HARD_TIMEOUT_MS = 2000;
 
 interface OnboardingPayload {
   fullName: string;
@@ -67,6 +74,8 @@ interface OnboardingPayload {
 
 interface AuthContextValue {
   authStatus: AuthStatus;
+  wasSignedInHint: boolean;
+  profileHydrated: boolean;
   firebaseUser: User | null;
   userPrivate: UserPrivate | null;
   profile: StudentProfile | null;
@@ -113,12 +122,11 @@ const IFRAME_POPUP_ERROR_CODES = new Set([
 
 function buildDefaultPrivateDoc(user: User, onboarded: boolean): UserPrivate {
   const now = new Date().toISOString();
-  const isBootstrapAdmin =
-    Boolean(user.emailVerified) && user.email?.toLowerCase() === ADMIN_EMAIL;
+  // Always create client records as 'student'; admin access is determined via Firestore or verified admin claim.
   return {
     uid: user.uid,
-    email: user.email || '',
-    role: isBootstrapAdmin ? 'admin' : 'student',
+    email: (user.email || '').slice(0, 200),
+    role: 'student',
     referredBy: '',
     verificationStatus: 'none',
     blockedUids: [],
@@ -141,19 +149,39 @@ function buildFallbackUsername(user: User): string {
   return candidate.slice(0, 30);
 }
 
+function sanitizeHttpPhotoUrl(raw?: string | null): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return '';
+  return trimmed.length <= 950 ? trimmed : '';
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
 
-  const [authStatus, setAuthStatus] = useState<AuthStatus>('loading');
+  const initialHintRef = useRef<boolean>(getWasSignedInHint());
+  const initialCacheRef = useRef(readCachedSessionHint());
+
+  // Never block public pages on startup when hint is false; only show brief skeleton if hint is true.
+  const [authStatus, setAuthStatus] = useState<AuthStatus>(
+    initialHintRef.current ? 'loading' : 'signedOut'
+  );
+  const [wasSignedInHint, setWasSignedInHintState] = useState<boolean>(initialHintRef.current);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [userPrivate, setUserPrivate] = useState<UserPrivate | null>(null);
-  const [profile, setProfile] = useState<StudentProfile | null>(null);
+  const [userPrivate, setUserPrivate] = useState<UserPrivate | null>(
+    () => (initialCacheRef.current?.userPrivate as UserPrivate | null) ?? null
+  );
+  const [profile, setProfile] = useState<StudentProfile | null>(
+    () => (initialCacheRef.current?.profile as StudentProfile | null) ?? null
+  );
+  const [profileHydrated, setProfileHydrated] = useState<boolean>(false);
   const [sessionMessage, setSessionMessage] = useState('');
   const [profileError, setProfileError] = useState<StructuredAppError | null>(null);
 
   const ensuredUidRef = useRef<string | null>(null);
   const loggingOutRef = useRef(false);
   const docUnsubsRef = useRef<Array<() => void>>([]);
+  const latestUidRef = useRef<string | null>(null);
 
   const clearSessionMessage = useCallback(() => {
     setSessionMessage('');
@@ -175,14 +203,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  /**
-   * Complete, atomic logout:
-   * 1. Unsubscribe every active Firestore listener (avoiding permission errors after sign-out)
-   * 2. Clear React user & profile state immediately
-   * 3. Call Firebase signOut(auth)
-   * 4. Wipe user-scoped localStorage, sessionStorage, and IndexedDB caches
-   * 5. Navigate to /login with { replace: true }
-   */
   const logout = useCallback(
     async (options?: { reason?: string; redirectTo?: string }) => {
       if (loggingOutRef.current) return;
@@ -191,10 +211,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         stopInternalDocListeners();
         unsubscribeAllFirestoreListeners();
 
+        clearSessionHintCache();
+        setWasSignedInHintState(false);
+
         ensuredUidRef.current = null;
+        latestUidRef.current = null;
         setFirebaseUser(null);
         setUserPrivate(null);
         setProfile(null);
+        setProfileHydrated(false);
         setProfileError(null);
         setAuthStatus('signedOut');
 
@@ -211,6 +236,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         await clearAllUserClientStorage();
+        setWasSignedInHint(false);
 
         const target = options?.redirectTo || '/login';
         navigate(target, { replace: true });
@@ -234,7 +260,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, [logout]);
 
-  // Complete any top-level Google redirect login cleanly (never treats errors as logged-out)
+  // Complete any top-level Google redirect login cleanly (non-blocking)
   useEffect(() => {
     if (isRunningInIframe()) return;
     getRedirectResult(auth).catch((err) => {
@@ -243,29 +269,62 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  // Live Firebase Auth state (single source of truth; errors never force signedOut unless token is invalid/revoked)
+  // Fast, non-blocking live Firebase Auth listener with a hard 2s cap
   useEffect(() => {
     let active = true;
+    let firstAuthEventSettled = false;
 
-    const unsubAuth = onAuthStateChanged(auth, async (user) => {
+    const hardTimer = window.setTimeout(() => {
+      if (!active || firstAuthEventSettled) return;
+      // Never block UI past 2 seconds: fall back to logged out and continue verifying silently in background
+      clearSessionHintCache();
+      setWasSignedInHintState(false);
+      setProfile(null);
+      setUserPrivate(null);
+      setProfileHydrated(false);
+      setAuthStatus('signedOut');
+    }, AUTH_CHECK_HARD_TIMEOUT_MS);
+
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
       if (!active) return;
+      firstAuthEventSettled = true;
+      window.clearTimeout(hardTimer);
 
       if (!user) {
         stopInternalDocListeners();
         unsubscribeAllFirestoreListeners();
+        clearSessionHintCache();
+        setWasSignedInHintState(false);
         ensuredUidRef.current = null;
+        latestUidRef.current = null;
         setFirebaseUser(null);
         setUserPrivate(null);
         setProfile(null);
+        setProfileHydrated(false);
         setProfileError(null);
         setAuthStatus('signedOut');
         return;
       }
 
-      setAuthStatus('loading');
-      try {
-        await user.getIdToken();
-      } catch (err: unknown) {
+      latestUidRef.current = user.uid;
+      setWasSignedInHint(true);
+      setWasSignedInHintState(true);
+
+      // If cached profile belongs to a different user, clear it immediately so accounts never bleed
+      const cached = readCachedSessionHint();
+      if (cached && cached.uid === user.uid) {
+        setProfile((cached.profile as StudentProfile | null) ?? null);
+        setUserPrivate((cached.userPrivate as UserPrivate | null) ?? null);
+      } else {
+        setProfile(null);
+        setUserPrivate(null);
+      }
+
+      setFirebaseUser(user);
+      setAuthStatus('signedIn');
+
+      // Validate token in parallel without stalling UI paint
+      user.getIdToken().catch((err: unknown) => {
         const code = (err as { code?: string })?.code || '';
         console.error('[Auth Step: authentication] Token check failed:', {
           code,
@@ -274,17 +333,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           configSource: firebaseConfigSource,
         });
         if (EXPIRED_TOKEN_CODES.has(code)) {
-          await logout({
+          void logout({
             reason: 'Your session expired. Please sign in again.',
             redirectTo: '/login',
           });
-          return;
         }
-        // Transient network / non-expiry errors must NOT force the user into signedOut
-      }
-
-      if (!active) return;
-      setFirebaseUser(user);
+      });
     });
 
     const unsubToken = onIdTokenChanged(auth, async (user) => {
@@ -305,131 +359,157 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       active = false;
+      window.clearTimeout(hardTimer);
       unsubAuth();
       unsubToken();
     };
   }, [logout, stopInternalDocListeners]);
 
-  // Separate steps after login: (1) Profile Read -> (2) Profile Create (if missing).
-  // Errors are captured in `profileError` and logged with projectId & databaseId,
-  // and `finally` ALWAYS resolves `authStatus` to 'signedIn' (never stuck loading, never logged out).
+  // Load private & public profile in parallel and keep live listeners refreshed quietly
   useEffect(() => {
     if (!firebaseUser) return;
 
     let cancelled = false;
+    const uid = firebaseUser.uid;
+    let latestPriv: UserPrivate | null = null;
+    let latestProf: StudentProfile | null = null;
     let privLoaded = false;
     let profLoaded = false;
     let readFailed = false;
-    let latestPriv: UserPrivate | null = null;
-    let latestProf: StudentProfile | null = null;
+
+    const syncCache = (prof: StudentProfile | null, priv: UserPrivate | null) => {
+      writeCachedSessionHint(
+        uid,
+        prof ? (prof as unknown as Record<string, unknown>) : null,
+        priv ? (priv as unknown as Record<string, unknown>) : null
+      );
+    };
 
     const ensureMissingDocsAfterLogin = async () => {
       if (cancelled || !privLoaded || !profLoaded) return;
-      if (ensuredUidRef.current === firebaseUser.uid) {
-        setAuthStatus('signedIn');
-        return;
-      }
-      ensuredUidRef.current = firebaseUser.uid;
+      setProfileHydrated(true);
 
-      // If profile-read already failed (e.g. permission-denied or database not found),
-      // keep the user signed in and surface the diagnostic error without attempting blind writes.
-      if (readFailed) {
-        if (!cancelled) setAuthStatus('signedIn');
-        return;
-      }
+      if (ensuredUidRef.current === uid) return;
+      ensuredUidRef.current = uid;
+
+      if (readFailed) return;
 
       try {
-        // Step: profile-create (private user doc)
-        if (!latestPriv) {
-          try {
-            const defaultPriv = buildDefaultPrivateDoc(firebaseUser, Boolean(latestProf));
-            await setDoc(doc(db, 'users', firebaseUser.uid), defaultPriv);
-            latestPriv = defaultPriv;
-            if (!cancelled) {
-              setUserPrivate(defaultPriv);
-              setProfileError(null);
-            }
-          } catch (createPrivErr) {
-            const mapped = mapFirestoreStepError(
-              'profile-create',
-              createPrivErr,
-              'Signed in, but could not initialize your private user record.'
-            );
-            if (!cancelled) setProfileError(mapped);
-            return;
+        // Ensure a fresh ID token is attached before writing
+        await firebaseUser.getIdToken();
+      } catch {
+        // ignore; write will report real code if unauthenticated
+      }
+
+      if (!latestPriv) {
+        try {
+          const defaultPriv = buildDefaultPrivateDoc(firebaseUser, Boolean(latestProf));
+          await setDoc(doc(db, 'users', uid), defaultPriv);
+          latestPriv = defaultPriv;
+          if (!cancelled) {
+            setUserPrivate(defaultPriv);
+            setProfileError(null);
+            syncCache(latestProf, defaultPriv);
           }
+        } catch (createPrivErr) {
+          const mapped = mapFirestoreStepError(
+            'profile-create',
+            createPrivErr,
+            'Signed in, but could not initialize your private user record.'
+          );
+          if (!cancelled) setProfileError(mapped);
+          return;
         }
+      }
 
-        // Step: profile-create (repair missing profile doc if already marked onboarded)
-        if (latestPriv.onboarded && !latestProf) {
-          try {
-            const fallbackHandle = buildFallbackUsername(firebaseUser);
-            const now = new Date().toISOString();
-            const role = latestPriv.role || 'student';
-            const repairedProfile: StudentProfile = {
-              uid: firebaseUser.uid,
-              fullName: (firebaseUser.displayName || 'Engineering Student').trim().slice(0, 80),
-              username: fallbackHandle,
-              university: 'University of Lagos (UNILAG)',
-              universityShort: 'UNILAG',
-              discipline: 'General Engineering',
-              level: '200L',
-              bio: '',
-              website: '',
-              avatarUrl: firebaseUser.photoURL || '',
-              bannerUrl: '',
-              isNigerianStudent: true,
-              verifiedStudent: false,
-              starsReceived: 0,
-              referralsCount: 0,
-              followersCount: 0,
-              followingCount: 0,
-              role,
-              joinedAt: now,
-              updatedAt: now,
-            };
+      if (latestPriv.onboarded && !latestProf) {
+        try {
+          const fallbackHandle = buildFallbackUsername(firebaseUser);
+          const now = new Date().toISOString();
+          const repairedProfile: StudentProfile = {
+            uid,
+            fullName: (firebaseUser.displayName || 'Engineering Student').trim().slice(0, 80),
+            username: fallbackHandle,
+            university: 'University of Lagos (UNILAG)',
+            universityShort: 'UNILAG',
+            discipline: 'General Engineering',
+            level: '200L',
+            bio: '',
+            website: '',
+            avatarUrl: sanitizeHttpPhotoUrl(firebaseUser.photoURL),
+            bannerUrl: '',
+            isNigerianStudent: true,
+            verifiedStudent: false,
+            starsReceived: 0,
+            referralsCount: 0,
+            followersCount: 0,
+            followingCount: 0,
+            role: 'student',
+            joinedAt: now,
+            updatedAt: now,
+          };
 
-            await runTransaction(db, async (tx) => {
-              const unameRef = doc(db, 'usernames', fallbackHandle);
-              const unameSnap = await tx.get(unameRef);
-              if (!unameSnap.exists()) {
-                tx.set(unameRef, {
-                  uid: firebaseUser.uid,
-                  username: fallbackHandle,
-                  createdAt: now,
-                });
-              }
-              tx.set(doc(db, 'profiles', firebaseUser.uid), repairedProfile);
-            });
-
-            if (!cancelled) {
-              setProfile(repairedProfile);
-              setProfileError(null);
+          await runTransaction(db, async (tx) => {
+            const unameRef = doc(db, 'usernames', fallbackHandle);
+            const unameSnap = await tx.get(unameRef);
+            if (!unameSnap.exists()) {
+              tx.set(unameRef, {
+                uid,
+                username: fallbackHandle,
+                createdAt: now,
+              });
             }
-          } catch (repairErr) {
-            const mapped = mapFirestoreStepError(
-              'profile-create',
-              repairErr,
-              'Signed in, but could not restore your profile record.'
-            );
-            if (!cancelled) setProfileError(mapped);
+            tx.set(doc(db, 'profiles', uid), repairedProfile);
+          });
+
+          latestProf = repairedProfile;
+          if (!cancelled) {
+            setProfile(repairedProfile);
+            setProfileError(null);
+            syncCache(repairedProfile, latestPriv);
           }
+        } catch (repairErr) {
+          const mapped = mapFirestoreStepError(
+            'profile-create',
+            repairErr,
+            'Signed in, but could not restore your profile record.'
+          );
+          if (!cancelled) setProfileError(mapped);
         }
-      } finally {
-        if (!cancelled) setAuthStatus('signedIn');
       }
     };
 
+    // Kick off parallel one-shot fetches immediately alongside listeners for fastest hydration
+    Promise.all([
+      getDoc(doc(db, 'users', uid)),
+      getDoc(doc(db, 'profiles', uid)),
+    ])
+      .then(([privSnap, profSnap]) => {
+        if (cancelled) return;
+        latestPriv = privSnap.exists() ? (privSnap.data() as UserPrivate) : null;
+        latestProf = profSnap.exists() ? (profSnap.data() as StudentProfile) : null;
+        setUserPrivate(latestPriv);
+        setProfile(latestProf);
+        setProfileError(null);
+        privLoaded = true;
+        profLoaded = true;
+        syncCache(latestProf, latestPriv);
+        void ensureMissingDocsAfterLogin();
+      })
+      .catch(() => {
+        // Live listeners below handle updates & error reporting
+      });
+
     const finishIfReady = () => {
       if (privLoaded && profLoaded) {
+        syncCache(latestProf, latestPriv);
         void ensureMissingDocsAfterLogin();
       }
     };
 
-    // Step: profile-read (private user document)
     const unsubPrivate = registerFirestoreListener(
       onSnapshot(
-        doc(db, 'users', firebaseUser.uid),
+        doc(db, 'users', uid),
         (snap) => {
           if (cancelled) return;
           latestPriv = snap.exists() ? (snap.data() as UserPrivate) : null;
@@ -447,15 +527,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           );
           setProfileError(mapped);
           privLoaded = true;
-          finishIfReady();
+          setProfileHydrated(true);
         }
       )
     );
 
-    // Step: profile-read (public profile document)
     const unsubProfile = registerFirestoreListener(
       onSnapshot(
-        doc(db, 'profiles', firebaseUser.uid),
+        doc(db, 'profiles', uid),
         (snap) => {
           if (cancelled) return;
           latestProf = snap.exists() ? (snap.data() as StudentProfile) : null;
@@ -473,19 +552,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           );
           setProfileError(mapped);
           profLoaded = true;
-          finishIfReady();
+          setProfileHydrated(true);
         }
       )
     );
 
     docUnsubsRef.current = [unsubPrivate, unsubProfile];
 
-    // Safety guard so auth hydration never stalls indefinitely on degraded networks
     const safetyTimer = window.setTimeout(() => {
-      if (!cancelled) {
-        setAuthStatus('signedIn');
-      }
-    }, 8000);
+      if (!cancelled) setProfileHydrated(true);
+    }, AUTH_CHECK_HARD_TIMEOUT_MS);
 
     return () => {
       cancelled = true;
@@ -504,36 +580,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ((isEmailVerified && firebaseUser.email?.toLowerCase() === ADMIN_EMAIL) ||
         userPrivate?.role === 'admin')
   );
-  // Only send to onboarding if signed in and profile read actually confirmed no profile exists
+  // Only trigger onboarding once live profile read has confirmed no profile exists
   const needsOnboarding = Boolean(
-    authStatus === 'signedIn' && firebaseUser && !profile && !profileError
+    authStatus === 'signedIn' && firebaseUser && profileHydrated && !profile && !profileError
   );
 
-  // Step: authentication (Email signup — never uses popups)
   const signUpWithEmail = useCallback(async (email: string, password: string) => {
     setSessionMessage('');
     setProfileError(null);
     const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+    await cred.user.getIdToken(true).catch(() => {});
+    setWasSignedInHint(true);
+    setWasSignedInHintState(true);
     sendEmailVerification(cred.user).catch((err) => {
       console.error('[Auth Step: verification-email]', (err as { code?: string })?.code, err);
     });
   }, []);
 
-  // Step: authentication (Email sign-in — never uses popups)
   const signInWithEmail = useCallback(async (email: string, password: string) => {
     setSessionMessage('');
     setProfileError(null);
-    await signInWithEmailAndPassword(auth, email.trim(), password);
+    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    await cred.user.getIdToken().catch(() => {});
+    setWasSignedInHint(true);
+    setWasSignedInHintState(true);
   }, []);
 
-  // Step: google-signin (Popup first; iframe-safe fallback with new-tab prompt; redirect only top-level)
   const signInWithGoogle = useCallback(async () => {
     setSessionMessage('');
     setProfileError(null);
     const inIframe = isRunningInIframe();
 
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      await cred.user.getIdToken().catch(() => {});
+      setWasSignedInHint(true);
+      setWasSignedInHintState(true);
     } catch (err: unknown) {
       const code = String((err as { code?: string })?.code || '');
       const msg = err instanceof Error ? err.message : String(err || '');
@@ -545,14 +627,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         lower.includes('cross-origin') ||
         lower.includes('missing initial state');
 
-      // Normal top-level browsing: fall back to signInWithRedirect only when popup is blocked
       if (!inIframe && code === 'auth/popup-blocked') {
         console.warn('[Auth Step: google-signin] Popup blocked in top-level window; switching to signInWithRedirect.');
         await signInWithRedirect(auth, googleProvider);
         return;
       }
 
-      // Embedded iframe (AI Studio preview): never call signInWithRedirect; tell UI to show new-tab button
       if (inIframe && isIframeOrStorageIssue) {
         const tagged = Object.assign(
           err instanceof Error ? err : new Error(msg || 'Google popup blocked in preview frame'),
@@ -600,8 +680,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const completeOnboarding = useCallback(async (payload: OnboardingPayload) => {
+    if (typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
     const user = auth.currentUser;
     if (!user) throw new Error('Sign in required');
+
+    // Force fresh ID token so Firestore security rules always see verified request.auth.uid
+    try {
+      await user.getIdToken(true);
+    } catch (tokErr) {
+      console.error('[Auth Step: profile-create] Could not refresh ID token:', tokErr);
+      throw new Error('Your session is not ready yet. Please sign in again.');
+    }
 
     const cleanUsername = payload.username.trim().toLowerCase();
     if (!/^[a-z0-9_]{3,30}$/.test(cleanUsername)) {
@@ -610,15 +701,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const now = new Date().toISOString();
     const inst = NIGERIAN_INSTITUTIONS.find((i) => i.name === payload.university);
-    const isBootstrapAdmin =
-      Boolean(user.emailVerified) && user.email?.toLowerCase() === ADMIN_EMAIL;
-    const role: 'student' | 'admin' = isBootstrapAdmin ? 'admin' : 'student';
+    // Always create as 'student' on client; admin permissions are checked via verified admin claim or backend.
+    const role: 'student' = 'student';
 
     const privateDoc: UserPrivate = {
       uid: user.uid,
-      email: user.email || '',
+      email: (user.email || '').slice(0, 200),
       role,
-      referredBy: payload.referredBy?.trim().toLowerCase() || '',
+      referredBy: payload.referredBy?.trim().toLowerCase().slice(0, 40) || '',
       verificationStatus:
         payload.verificationMethod && payload.verificationMethod !== 'none' ? 'pending' : 'none',
       blockedUids: [],
@@ -634,13 +724,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       uid: user.uid,
       fullName: payload.fullName.trim().slice(0, 80),
       username: cleanUsername,
-      university: payload.university,
-      universityShort: inst?.short || payload.university.slice(0, 14),
-      discipline: payload.discipline,
+      university: payload.university.slice(0, 140),
+      universityShort: (inst?.short || payload.university).slice(0, 30),
+      discipline: payload.discipline.slice(0, 80),
       level: payload.level,
       bio: payload.bio.trim().slice(0, 240),
       website: '',
-      avatarUrl: user.photoURL || '',
+      avatarUrl: sanitizeHttpPhotoUrl(user.photoURL),
       bannerUrl: '',
       isNigerianStudent: true,
       verifiedStudent: false,
@@ -653,7 +743,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       updatedAt: now,
     };
 
-    // Separate step: profile-create transaction
+    console.info('[Firestore Step: profile-create] Creating profile', {
+      uid: user.uid,
+      username: cleanUsername,
+      projectId: firebasePublicConfig.projectId,
+      databaseId: firestoreDatabaseId,
+    });
+
     try {
       await runTransaction(db, async (tx) => {
         const usernameRef = doc(db, 'usernames', cleanUsername);
@@ -690,7 +786,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         tx.set(profileRef, profileDoc);
       });
+
+      setProfile(profileDoc);
+      setUserPrivate((prev) => (prev ? { ...prev, onboarded: true } : privateDoc));
+      setProfileHydrated(true);
       setProfileError(null);
+      writeCachedSessionHint(
+        user.uid,
+        profileDoc as unknown as Record<string, unknown>,
+        privateDoc as unknown as Record<string, unknown>
+      );
     } catch (err) {
       const mapped = mapFirestoreStepError(
         'profile-create',
@@ -785,20 +890,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     try {
       await updateDoc(doc(db, 'profiles', user.uid), allowed);
-      if (updates.avatarUrl !== undefined || updates.fullName !== undefined) {
+
+      // Firebase Auth photoURL rejects long data: or custom fs-media:// strings, so only sync HTTP(S) URLs
+      const httpAvatar = updates.avatarUrl ? sanitizeHttpPhotoUrl(updates.avatarUrl) : '';
+      if (httpAvatar || updates.fullName !== undefined) {
         await firebaseUpdateProfile(user, {
-          ...(updates.avatarUrl !== undefined ? { photoURL: updates.avatarUrl } : {}),
+          ...(httpAvatar ? { photoURL: httpAvatar } : {}),
           ...(updates.fullName !== undefined ? { displayName: updates.fullName } : {}),
         }).catch((err) => {
           console.error('[Auth Step: profile-sync]', err);
         });
       }
-      setProfile((prev) => (prev ? { ...prev, ...updates } : prev));
+
+      setProfile((prev) => {
+        if (!prev) return prev;
+        const next = { ...prev, ...updates };
+        writeCachedSessionHint(
+          user.uid,
+          next as unknown as Record<string, unknown>,
+          userPrivate ? (userPrivate as unknown as Record<string, unknown>) : null
+        );
+        return next;
+      });
     } catch (err) {
       const mapped = mapFirestoreStepError('firestore', err, 'Could not update profile.');
       throw new Error(mapped.friendlyMessage);
     }
-  }, []);
+  }, [userPrivate]);
 
   const toggleBookmark = useCallback(
     async (postId: string) => {
@@ -858,6 +976,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider
       value={{
         authStatus,
+        wasSignedInHint,
+        profileHydrated,
         firebaseUser,
         userPrivate,
         profile,

@@ -136,8 +136,9 @@
         "actorUid": { "type": "string" },
         "actorName": { "type": "string", "maxLength": 80 },
         "actorUsername": { "type": "string", "maxLength": 30 },
-        "type": { "type": "string", "enum": ["star", "reply", "follow", "mention", "repost", "invite", "verified"] },
+        "type": { "type": "string", "enum": ["star", "reply", "follow", "mention", "repost", "invite", "verified", "ticket_reply"] },
         "postId": { "type": "string" },
+        "ticketId": { "type": "string" },
         "preview": { "type": "string", "maxLength": 180 },
         "read": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -270,10 +271,62 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "email", "subject", "message", "status", "createdAt"]
+    },
+    "UserMedia": {
+      "title": "UserMedia",
+      "description": "Compressed profile avatar, cover banner, or ID image stored as < 150 KB JPEG data URL.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "kind": { "type": "string", "enum": ["avatar", "cover", "student_id", "test_probe"] },
+        "dataUrl": { "type": "string" },
+        "bytes": { "type": "number" },
+        "contentType": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "kind", "dataUrl", "bytes", "contentType", "updatedAt"]
+    },
+    "HelpTicket": {
+      "title": "HelpTicket",
+      "description": "Student Help Desk ticket tracked from /contact to /admin inbox and /tickets.",
+      "type": "object",
+      "properties": {
+        "ticketNumber": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderEmail": { "type": "string", "format": "email" },
+        "senderUsername": { "type": "string" },
+        "university": { "type": "string" },
+        "category": { "type": "string", "enum": ["account", "bug", "tutor_notes", "cbt", "siwes", "verification", "other"] },
+        "subject": { "type": "string" },
+        "message": { "type": "string" },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
+        "lastReplyBy": { "type": "string", "enum": ["student", "admin"] },
+        "lastReplyAt": { "type": "string", "format": "date-time" },
+        "replyCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketNumber", "senderUid", "senderName", "senderEmail", "category", "subject", "message", "status", "createdAt", "updatedAt"]
+    },
+    "HelpTicketReply": {
+      "title": "HelpTicketReply",
+      "description": "Reply message inside a Help Desk ticket thread.",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string" },
+        "authorUid": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string", "enum": ["student", "admin"] },
+        "message": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketId", "authorUid", "authorName", "authorRole", "message", "createdAt"]
     }
   },
   "firestore": {
     "/users/{uid}": { "schema": { "$ref": "#/entities/UserPrivate" }, "description": "Private user data isolated by UID." },
+    "/users/{uid}/media/{mediaId}": { "schema": { "$ref": "#/entities/UserMedia" }, "description": "Compressed avatar, cover, and student ID images." },
     "/profiles/{uid}": { "schema": { "$ref": "#/entities/StudentProfile" }, "description": "Public engineering student profiles." },
     "/usernames/{username}": { "schema": { "$ref": "#/entities/UsernameClaim" }, "description": "Unique lowercase username lookup table." },
     "/posts/{postId}": { "schema": { "$ref": "#/entities/CommunityPost" }, "description": "Community posts feed." },
@@ -289,6 +342,8 @@
     "/invites/{inviteId}": { "schema": { "$ref": "#/entities/InviteReferral" }, "description": "Student referral tracking." },
     "/cms_content/{docId}": { "schema": { "$ref": "#/entities/CmsContent" }, "description": "Admin CMS entries." },
     "/contact_messages/{msgId}": { "schema": { "$ref": "#/entities/ContactMessage" }, "description": "Contact form messages." },
+    "/helpTickets/{ticketId}": { "schema": { "$ref": "#/entities/HelpTicket" }, "description": "Student Help Desk support tickets." },
+    "/helpTickets/{ticketId}/replies/{replyId}": { "schema": { "$ref": "#/entities/HelpTicketReply" }, "description": "Threaded replies on Help Desk tickets." },
     "/tutorSessions/{sessionId}": { "schema": { "type": "object" }, "description": "Private student Engi AI Tutor sessions organized by course." },
     "/notes/{noteId}": { "schema": { "type": "object" }, "description": "Private student uploaded notes, summaries, glossary, formulas, and flashcards." },
     "/noteChunks/{chunkId}": { "schema": { "type": "object" }, "description": "Private chunked text segments for document Q&A." },

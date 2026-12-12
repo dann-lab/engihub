@@ -167,6 +167,13 @@ if (!isFirebaseConfigured) {
   console.error(
     '[Firebase Config] No Firebase configuration found. Provide VITE_FIREBASE_* environment variables (Netlify) or firebase-applet-config.json (AI Studio preview).'
   );
+} else {
+  console.info('[Firebase] Active configuration', {
+    source: firebaseConfigSource,
+    projectId: firebasePublicConfig.projectId,
+    databaseId: firestoreDatabaseId,
+    storageBucket: storageBucketName || '(unset)',
+  });
 }
 
 export const app = getApps().length ? getApp() : initializeApp(loaded.config);

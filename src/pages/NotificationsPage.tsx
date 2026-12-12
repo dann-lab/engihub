@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AtSign, BadgeCheck, Bell, CheckCheck, Gift, MessageSquare, Star, UserPlus } from 'lucide-react';
+import { AtSign, BadgeCheck, Bell, CheckCheck, Gift, LifeBuoy, MessageSquare, Star, UserPlus } from 'lucide-react';
 import { collection, doc, limit, onSnapshot, query, updateDoc, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
@@ -49,6 +49,8 @@ export function NotificationsPage() {
         return <Gift className="w-4 h-4 text-emerald-500" />;
       case 'verified':
         return <BadgeCheck className="w-4 h-4 text-emerald-500" />;
+      case 'ticket_reply':
+        return <LifeBuoy className="w-4 h-4 text-[#E85D04]" />;
       default:
         return <Bell className="w-4 h-4 text-slate-400" />;
     }
@@ -73,7 +75,7 @@ export function NotificationsPage() {
 
       {!firebaseUser ? (
         <div className="p-10 text-center text-sm text-slate-500">
-          <Link to="/auth" className="text-[#E85D04] font-semibold hover:underline">
+          <Link to="/login" className="text-[#E85D04] font-semibold hover:underline">
             Sign in
           </Link>{' '}
           to view stars, replies, follows, and mentions.
@@ -89,7 +91,14 @@ export function NotificationsPage() {
       ) : (
         <div className="divide-y divide-slate-200 dark:divide-slate-800/80">
           {items.map((n) => {
-            const targetLink = n.postId ? `/community/post/${n.postId}` : `/u/${n.actorUsername}`;
+            const targetLink =
+              n.type === 'ticket_reply'
+                ? n.ticketId
+                  ? `/tickets?ticket=${encodeURIComponent(n.ticketId)}`
+                  : '/tickets'
+                : n.postId
+                  ? `/community/post/${n.postId}`
+                  : `/u/${n.actorUsername}`;
             return (
               <Link
                 key={n.id}
@@ -112,6 +121,7 @@ export function NotificationsPage() {
                     {n.type === 'mention' && 'mentioned you'}
                     {n.type === 'invite' && 'joined through your QR invite (+5 stars)'}
                     {n.type === 'verified' && 'approved your Verified Student badge'}
+                    {n.type === 'ticket_reply' && 'replied to your Help Desk ticket'}
                   </p>
                   {n.preview && (
                     <p className="text-xs text-slate-500 line-clamp-2">{n.preview}</p>

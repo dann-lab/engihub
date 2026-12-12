@@ -34,7 +34,13 @@ export function QRScanner() {
 
     try {
       const url = new URL(raw);
-      if (url.pathname.startsWith('/u/') || url.pathname.startsWith('/auth') || url.pathname.startsWith('/events')) {
+      if (
+        url.pathname.startsWith('/u/') ||
+        url.pathname.startsWith('/signup') ||
+        url.pathname.startsWith('/login') ||
+        url.pathname.startsWith('/auth') ||
+        url.pathname.startsWith('/events')
+      ) {
         navigate(`${url.pathname}${url.search}`);
       }
     } catch {

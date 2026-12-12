@@ -272,7 +272,7 @@ export default function TutorPage() {
 
     if (!firebaseUser) {
       addToast('Sign in to your NIGINE account to study with Engi.', 'warning');
-      navigate('/auth');
+      navigate('/login');
       return;
     }
 
@@ -660,7 +660,7 @@ export default function TutorPage() {
             <div className="space-y-1.5 max-h-[380px] overflow-y-auto pr-1">
               {!firebaseUser ? (
                 <div className="p-3 rounded-lg bg-paper-100/70 dark:bg-ink-950 text-xs text-ink-600 dark:text-paper-400">
-                  <Link to="/auth" className="font-semibold text-signal-600 dark:text-signal-400 hover:underline">
+                  <Link to="/login" className="font-semibold text-signal-600 dark:text-signal-400 hover:underline">
                     Sign in
                   </Link>{' '}
                   to sync your Engi study history across devices.
@@ -722,7 +722,7 @@ export default function TutorPage() {
                     <div className="mt-4 p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-ink-800 dark:text-paper-200 flex items-center justify-between gap-3">
                       <span>Sign in with your verified NIGINE account to ask Engi and save sessions.</span>
                       <Link
-                        to="/auth"
+                        to="/login"
                         className="shrink-0 px-3 py-1.5 rounded-lg bg-signal-500 text-white font-semibold hover:bg-signal-600"
                       >
                         Sign in

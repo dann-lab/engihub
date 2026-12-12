@@ -51,7 +51,7 @@ export function BookmarksPage() {
 
       {!firebaseUser ? (
         <div className="p-10 text-center text-sm text-slate-500">
-          <Link to="/auth" className="text-[#E85D04] font-semibold hover:underline">
+          <Link to="/login" className="text-[#E85D04] font-semibold hover:underline">
             Sign in
           </Link>{' '}
           to access your bookmarks.

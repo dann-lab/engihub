@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { Suspense, lazy, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
@@ -12,8 +12,13 @@ import {
   Star,
   Users,
 } from 'lucide-react';
-import { BlueprintHeroCanvas } from '../components/home/BlueprintHeroCanvas';
 import { TechnicalDiagramSVG } from '../components/home/TechnicalDiagramSVG';
+
+const BlueprintHeroCanvas = lazy(() =>
+  import('../components/home/BlueprintHeroCanvas').then((m) => ({
+    default: m.BlueprintHeroCanvas,
+  }))
+);
 import { MagneticButton } from '../components/ui/MagneticButton';
 import { SafeImage } from '../components/ui/SafeImage';
 import { MEDIA } from '../data/media';
@@ -207,7 +212,7 @@ export function HomePage() {
               {announcement.title} — {announcement.summary}
             </p>
             <Link
-              to="/auth"
+              to="/signup"
               className="font-semibold text-[#E85D04] hover:underline whitespace-nowrap"
             >
               Get verified →
@@ -218,7 +223,9 @@ export function HomePage() {
 
       {/* 1. CINEMATIC HERO */}
       <section className="relative blueprint-grid border-b border-slate-200 dark:border-slate-800/80">
-        <BlueprintHeroCanvas />
+        <Suspense fallback={null}>
+          <BlueprintHeroCanvas />
+        </Suspense>
         <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-16 sm:pt-20 sm:pb-24">
           <div className="max-w-4xl">
             <p className="hero-fade font-mono text-xs uppercase tracking-[0.18em] text-[#E85D04] mb-5">
@@ -585,7 +592,7 @@ export function HomePage() {
           </div>
           <div className="flex flex-wrap items-center gap-3 shrink-0">
             <Link
-              to="/auth"
+              to="/signup"
               className="inline-flex items-center gap-2 rounded-lg bg-[#E85D04] px-6 py-3.5 text-sm font-semibold text-white hover:bg-[#d15203] transition-colors"
             >
               Sign Up Free

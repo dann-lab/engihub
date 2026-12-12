@@ -99,12 +99,20 @@ export function InvitesPage() {
             <h2 className="font-display font-bold text-lg text-slate-950 dark:text-white">
               Sign in to get your branded NIGINE QR invite card
             </h2>
-            <Link
-              to="/auth"
-              className="inline-block rounded-lg bg-[#E85D04] px-5 py-2.5 text-xs font-semibold text-white"
-            >
-              Sign In / Create Account
-            </Link>
+            <div className="flex items-center justify-center gap-2.5">
+              <Link
+                to="/login"
+                className="inline-block rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-200"
+              >
+                Sign In
+              </Link>
+              <Link
+                to="/signup"
+                className="inline-block rounded-lg bg-[#E85D04] px-5 py-2.5 text-xs font-semibold text-white"
+              >
+                Create Account
+              </Link>
+            </div>
           </div>
         ) : (
           <div className="space-y-6">

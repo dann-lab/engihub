@@ -119,6 +119,78 @@ export async function clearAllUserClientStorage(): Promise<void> {
   }
 }
 
+export const WAS_SIGNED_IN_HINT_KEY = 'wasSignedIn';
+export const CACHED_SESSION_KEY = 'nigine_cached_session_v1';
+
+export interface CachedSessionHint {
+  uid: string;
+  profile: Record<string, unknown> | null;
+  userPrivate: Record<string, unknown> | null;
+  cachedAt: number;
+}
+
+export function getWasSignedInHint(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
+  try {
+    return window.localStorage.getItem(WAS_SIGNED_IN_HINT_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function setWasSignedInHint(value: boolean): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(WAS_SIGNED_IN_HINT_KEY, value ? 'true' : 'false');
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
+export function readCachedSessionHint(): CachedSessionHint | null {
+  if (typeof window === 'undefined' || !window.localStorage) return null;
+  try {
+    if (!getWasSignedInHint()) return null;
+    const raw = window.localStorage.getItem(CACHED_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedSessionHint;
+    if (!parsed || typeof parsed.uid !== 'string' || !parsed.uid) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedSessionHint(
+  uid: string,
+  profile: Record<string, unknown> | null,
+  userPrivate: Record<string, unknown> | null
+): void {
+  if (typeof window === 'undefined' || !window.localStorage || !uid) return;
+  try {
+    setWasSignedInHint(true);
+    const payload: CachedSessionHint = {
+      uid,
+      profile,
+      userPrivate,
+      cachedAt: Date.now(),
+    };
+    window.localStorage.setItem(CACHED_SESSION_KEY, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearSessionHintCache(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(WAS_SIGNED_IN_HINT_KEY, 'false');
+    window.localStorage.removeItem(CACHED_SESSION_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export const SESSION_EXPIRED_EVENT = 'nigine:session-expired';
 
 export function emitSessionExpired(reason?: string): void {

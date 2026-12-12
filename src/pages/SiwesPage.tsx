@@ -370,7 +370,7 @@ export default function SiwesPage() {
   const handleTrackPlacement = async (p: SiwesPlacement) => {
     if (!firebaseUser) {
       addToast('Sign in to save placements to your Application Tracker.', 'warning');
-      navigate('/auth');
+      navigate('/login');
       return;
     }
     const now = new Date().toISOString();
@@ -562,7 +562,7 @@ export default function SiwesPage() {
   const handleGenerateLetter = async () => {
     if (!firebaseUser) {
       addToast('Sign in to generate a tailored SIWES application letter.', 'warning');
-      navigate('/auth');
+      navigate('/login');
       return;
     }
     setGeneratingLetter(true);
@@ -590,7 +590,7 @@ export default function SiwesPage() {
   const handleInterviewTurn = async (studentReply?: string) => {
     if (!firebaseUser) {
       addToast('Sign in to practise SIWES interviews with Engi.', 'warning');
-      navigate('/auth');
+      navigate('/login');
       return;
     }
     setInterviewBusy(true);

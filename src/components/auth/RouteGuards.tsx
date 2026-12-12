@@ -2,7 +2,6 @@ import React from 'react';
 import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { Shield } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { NigineLogo } from '../ui/NigineLogo';
 
 const AUTH_PATHS = new Set(['/login', '/signup', '/auth', '/forgot-password']);
 
@@ -19,22 +18,19 @@ export function sanitizeReturnPath(raw?: string | null): string {
 }
 
 /**
- * Branded full-screen loader shown while Firebase Auth resolves the live session.
- * Prevents any flash of protected content or premature redirect.
+ * Lightweight skeleton shell shown briefly (<= 2s) ONLY on protected routes
+ * when a returning signed-in hint is present in localStorage.
+ * Public pages, login, and signup never wait for this.
  */
-export function AuthLoadingScreen() {
+export function AppSkeletonShell() {
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="min-h-screen w-full flex flex-col items-center justify-center gap-5 bg-[#F7F6F2] dark:bg-[#0D1117] px-6 blueprint-grid"
-    >
-      <NigineLogo />
-      <div className="flex items-center gap-3">
-        <div className="w-5 h-5 rounded-full border-2 border-slate-300 dark:border-slate-700 border-t-[#E85D04] animate-spin" />
-        <span className="font-mono text-xs uppercase tracking-[0.16em] text-slate-600 dark:text-slate-400">
-          Verifying session...
-        </span>
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6 animate-pulse">
+      <div className="h-8 w-56 rounded-lg bg-slate-200 dark:bg-slate-800" />
+      <div className="h-4 w-80 max-w-full rounded bg-slate-200/80 dark:bg-slate-800/80" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+        <div className="h-36 rounded-xl bg-slate-200/70 dark:bg-slate-800/70" />
+        <div className="h-36 rounded-xl bg-slate-200/70 dark:bg-slate-800/70" />
+        <div className="h-36 rounded-xl bg-slate-200/70 dark:bg-slate-800/70" />
       </div>
     </div>
   );
@@ -46,18 +42,19 @@ interface RequireAuthProps {
 }
 
 /**
- * Protects every private route (feed, tutor, CBT, notes, courses, SIWES, profile,
- * messages, notifications, bookmarks, rooms, invites, settings).
+ * Protects private routes (feed, tutor, CBT, notes, courses, SIWES, profile,
+ * messages, notifications, bookmarks, rooms, invites, tickets, onboarding).
+ * Logged-out visitors never reach /onboarding — they are sent straight to /login.
  */
 export function RequireAuth({ children, allowOnboarding = false }: RequireAuthProps) {
-  const { authStatus, needsOnboarding } = useAuth();
+  const { authStatus, firebaseUser, profile, profileHydrated, needsOnboarding } = useAuth();
   const location = useLocation();
 
   if (authStatus === 'loading') {
-    return <AuthLoadingScreen />;
+    return <AppSkeletonShell />;
   }
 
-  if (authStatus === 'signedOut') {
+  if (authStatus === 'signedOut' || !firebaseUser) {
     const fullTarget = `${location.pathname}${location.search}${location.hash}`;
     const search = new URLSearchParams(location.search);
     const refCode = search.get('ref')?.trim();
@@ -74,7 +71,17 @@ export function RequireAuth({ children, allowOnboarding = false }: RequireAuthPr
     return <Navigate to={`/login?${nextParams.toString()}`} replace />;
   }
 
-  if (needsOnboarding && !allowOnboarding) {
+  if (allowOnboarding) {
+    // Fully onboarded users opening /onboarding go directly to the home feed or `from`
+    if (profileHydrated && profile) {
+      const search = new URLSearchParams(location.search);
+      const destination = sanitizeReturnPath(search.get('from'));
+      return <Navigate to={destination} replace />;
+    }
+    return <>{children}</>;
+  }
+
+  if (needsOnboarding) {
     const fullTarget = `${location.pathname}${location.search}${location.hash}`;
     return <Navigate to={`/onboarding?from=${encodeURIComponent(fullTarget)}`} replace />;
   }
@@ -86,14 +93,14 @@ export function RequireAuth({ children, allowOnboarding = false }: RequireAuthPr
  * Protects admin-only routes (/admin, /status).
  */
 export function RequireAdmin({ children }: { children: React.ReactNode }) {
-  const { authStatus, isAdmin } = useAuth();
+  const { authStatus, firebaseUser, isAdmin } = useAuth();
   const location = useLocation();
 
   if (authStatus === 'loading') {
-    return <AuthLoadingScreen />;
+    return <AppSkeletonShell />;
   }
 
-  if (authStatus === 'signedOut') {
+  if (authStatus === 'signedOut' || !firebaseUser) {
     const fullTarget = `${location.pathname}${location.search}${location.hash}`;
     return <Navigate to={`/login?from=${encodeURIComponent(fullTarget)}`} replace />;
   }
@@ -123,18 +130,20 @@ export function RequireAdmin({ children }: { children: React.ReactNode }) {
 
 /**
  * Wraps /login, /signup, /auth, and /forgot-password.
- * Redirects already signed-in users straight to their `from` destination or /community.
+ * Renders IMMEDIATELY without waiting on Firebase Auth.
+ * Once Firebase confirms an active user:
+ *  - Fully onboarded users -> home feed (/community or `from`)
+ *  - Incomplete users -> /onboarding
  */
 export function PublicOnlyAuthRoute({ children }: { children: React.ReactNode }) {
-  const { authStatus, needsOnboarding } = useAuth();
+  const { authStatus, firebaseUser, profile, profileHydrated, needsOnboarding } = useAuth();
   const [params] = useSearchParams();
 
-  if (authStatus === 'loading') {
-    return <AuthLoadingScreen />;
-  }
-
-  if (authStatus === 'signedIn') {
+  if (authStatus === 'signedIn' && firebaseUser && profileHydrated) {
     const destination = sanitizeReturnPath(params.get('from'));
+    if (profile) {
+      return <Navigate to={destination} replace />;
+    }
     if (needsOnboarding) {
       return (
         <Navigate
@@ -147,7 +156,6 @@ export function PublicOnlyAuthRoute({ children }: { children: React.ReactNode })
         />
       );
     }
-    return <Navigate to={destination} replace />;
   }
 
   return <>{children}</>;
@@ -157,7 +165,10 @@ export function PublicOnlyAuthRoute({ children }: { children: React.ReactNode })
  * Convenience redirect for /profile and /settings -> logged-in user's profile page.
  */
 export function OwnProfileRedirect() {
-  const { profile } = useAuth();
+  const { profile, profileHydrated } = useAuth();
+  if (!profileHydrated && !profile) {
+    return <AppSkeletonShell />;
+  }
   if (!profile?.username) {
     return <Navigate to="/onboarding" replace />;
   }

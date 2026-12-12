@@ -12,11 +12,14 @@ import {
 } from './components/auth/RouteGuards';
 import { SmoothScrollProvider } from './components/ui/SmoothScrollProvider';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
-import { CustomCursor } from './components/ui/CustomCursor';
 import { OfflineIndicator } from './components/ui/OfflineIndicator';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
+
+const CustomCursor = lazy(() =>
+  import('./components/ui/CustomCursor').then((m) => ({ default: m.CustomCursor }))
+);
 
 // Eager HomePage for fast first paint; code-split secondary routes for slow networks
 import { HomePage } from './pages/HomePage';
@@ -45,6 +48,7 @@ const InvitesPage = lazy(() => import('./pages/InvitesPage').then((m) => ({ defa
 const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
 const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
 const StatusPage = lazy(() => import('./pages/StatusPage').then((m) => ({ default: m.StatusPage })));
+const MyTicketsPage = lazy(() => import('./pages/MyTicketsPage').then((m) => ({ default: m.MyTicketsPage })));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
 
 function PageLoader() {
@@ -112,6 +116,14 @@ function AnimatedRoutes() {
                 <Route path="/blog" element={<BlogPage />} />
                 <Route path="/blog/:slug" element={<BlogDetailPage />} />
                 <Route path="/contact" element={<ContactPage />} />
+                <Route
+                  path="/tickets"
+                  element={
+                    <RequireAuth>
+                      <MyTicketsPage />
+                    </RequireAuth>
+                  }
+                />
 
                 {/* Public-Only Auth Routes (redirect signed-in users to home feed / `from`) */}
                 <Route
@@ -313,7 +325,21 @@ function AnimatedRoutes() {
           </motion.div>
         </AnimatePresence>
       </div>
-      {!hideFooter && <Footer />}
+      {!hideFooter ? (
+        <Footer />
+      ) : (
+        <div className="border-t border-slate-200/80 dark:border-slate-800/80 bg-[#F1EFE9]/70 dark:bg-[#090D12]/80 px-4 py-3 text-center text-[11px] text-slate-500 dark:text-slate-400">
+          © {new Date().getFullYear()} NIGINE · Built by{' '}
+          <a
+            href="https://dannisflow.netlify.app"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-slate-700 dark:text-slate-200 hover:text-[#E85D04] underline underline-offset-2"
+          >
+            Dannistec
+          </a>
+        </div>
+      )}
       <MobileBottomNav />
     </div>
   );
@@ -327,7 +353,9 @@ export default function App() {
           <BrowserRouter>
             <AuthProvider>
               <SmoothScrollProvider>
-                <CustomCursor />
+                <Suspense fallback={null}>
+                  <CustomCursor />
+                </Suspense>
                 <OfflineIndicator />
                 <AnimatedRoutes />
               </SmoothScrollProvider>

@@ -70,7 +70,7 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
   const handleFollowToggle = async (target: StudentProfile) => {
     if (!firebaseUser || !profile) {
       toast('Sign in to follow Nigerian engineering peers.', 'info');
-      navigate('/auth');
+      navigate('/login');
       return;
     }
     const isFollowing = followingIds.has(target.uid);
@@ -184,12 +184,20 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
                 <p className="text-xs text-slate-600 dark:text-slate-400">
                   Post lab builds, give stars, join university rooms, and message course mates.
                 </p>
-                <Link
-                  to="/auth"
-                  className="block text-center rounded-lg bg-[#E85D04] px-3 py-2 text-xs font-semibold text-white hover:bg-[#d15203]"
-                >
-                  Sign In / Sign Up
-                </Link>
+                <div className="grid grid-cols-2 gap-2">
+                  <Link
+                    to="/login"
+                    className="block text-center rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-[#E85D04]"
+                  >
+                    Sign In
+                  </Link>
+                  <Link
+                    to="/signup"
+                    className="block text-center rounded-lg bg-[#E85D04] px-3 py-2 text-xs font-semibold text-white hover:bg-[#d15203]"
+                  >
+                    Sign Up
+                  </Link>
+                </div>
               </div>
             )}
           </div>

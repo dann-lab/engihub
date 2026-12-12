@@ -502,6 +502,18 @@ export function AuthPage() {
             </motion.div>
           )}
         </AnimatePresence>
+
+        <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 text-center text-[11px] text-slate-500 dark:text-slate-400">
+          Built by{' '}
+          <a
+            href="https://dannisflow.netlify.app"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-slate-700 dark:text-slate-200 hover:text-[#E85D04] underline underline-offset-2"
+          >
+            Dannistec
+          </a>
+        </div>
       </div>
     </div>
   );

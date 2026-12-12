@@ -138,13 +138,14 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['recipientUid', 'actorUid', 'actorName', 'actorUsername', 'type', 'read', 'createdAt']) &&
-        data.keys().hasOnly(['recipientUid', 'actorUid', 'actorName', 'actorUsername', 'type', 'postId', 'preview', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['recipientUid', 'actorUid', 'actorName', 'actorUsername', 'type', 'postId', 'ticketId', 'preview', 'read', 'createdAt']) &&
         isValidId(data.recipientUid) &&
         isValidId(data.actorUid) &&
         data.actorName is string && data.actorName.size() <= 80 &&
         isValidUsername(data.actorUsername) &&
-        data.type in ['star', 'reply', 'follow', 'mention', 'repost', 'invite', 'verified'] &&
+        data.type in ['star', 'reply', 'follow', 'mention', 'repost', 'invite', 'verified', 'ticket_reply'] &&
         data.read is bool &&
+        (!('ticketId' in data) || (data.ticketId is string && data.ticketId.size() <= 128)) &&
         (!('preview' in data) || (data.preview is string && data.preview.size() <= 180));
     }
 
@@ -173,13 +174,64 @@ service cloud.firestore {
         data.status == 'new';
     }
 
+    function isValidUserMedia(data, uid, mediaId) {
+      return data.keys().hasAll(['uid', 'kind', 'dataUrl', 'bytes', 'contentType', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'kind', 'dataUrl', 'bytes', 'contentType', 'updatedAt']) &&
+        data.uid == uid &&
+        data.kind == mediaId &&
+        mediaId in ['avatar', 'cover', 'student_id', 'test_probe'] &&
+        data.contentType in ['image/jpeg', 'image/png', 'image/webp'] &&
+        data.bytes is number && data.bytes >= 1 && data.bytes <= 220000 &&
+        data.dataUrl is string &&
+        data.dataUrl.size() >= 20 &&
+        data.dataUrl.size() <= 300000 &&
+        data.dataUrl.matches('^data:image/(jpeg|png|webp);base64,.*$');
+    }
+
+    function isValidHelpTicket(data) {
+      return data.keys().hasAll([
+          'ticketNumber', 'senderUid', 'senderName', 'senderEmail',
+          'category', 'subject', 'message', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ticketNumber', 'senderUid', 'senderName', 'senderEmail',
+          'senderUsername', 'university', 'category', 'subject', 'message',
+          'status', 'lastReplyBy', 'lastReplyAt', 'replyCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.ticketNumber is string && data.ticketNumber.size() >= 4 && data.ticketNumber.size() <= 32 &&
+        isValidId(data.senderUid) &&
+        data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 100 &&
+        data.senderEmail is string && data.senderEmail.size() >= 5 && data.senderEmail.size() <= 160 &&
+        (!('senderUsername' in data) || (data.senderUsername is string && data.senderUsername.size() <= 40)) &&
+        (!('university' in data) || (data.university is string && data.university.size() <= 140)) &&
+        data.category in ['account', 'bug', 'tutor_notes', 'cbt', 'siwes', 'verification', 'other'] &&
+        data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 160 &&
+        data.message is string && data.message.size() >= 10 && data.message.size() <= 4000 &&
+        data.status in ['open', 'in_progress', 'resolved'] &&
+        (!('replyCount' in data) || (data.replyCount is number && data.replyCount >= 0 && data.replyCount <= 1000));
+    }
+
+    function isValidHelpTicketReply(data, ticketId) {
+      return data.keys().hasAll([
+          'ticketId', 'authorUid', 'authorName', 'authorRole', 'message', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ticketId', 'authorUid', 'authorName', 'authorRole', 'message', 'createdAt'
+        ]) &&
+        data.ticketId == ticketId &&
+        data.authorUid == request.auth.uid &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.authorRole in ['student', 'admin'] &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 4000;
+    }
+
     // Private User PII & Study / SIWES Settings (Owner-only; never depends on a doc existing at signup)
     match /users/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
       allow create: if isValidId(uid) && isOwner(uid) &&
         isValidUserPrivate(incoming(), uid) &&
-        (incoming().role == 'student' || isAdmin()) &&
+        incoming().role == 'student' &&
         (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending']);
       allow update: if isValidId(uid) && isValidUserPrivate(incoming(), uid) && (
         (isOwner(uid) &&
@@ -196,6 +248,19 @@ service cloud.firestore {
         ) || isAdmin()
       );
       allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+
+      // Compressed profile avatar, cover banner, and verification photo data URLs (< 150 KB)
+      match /media/{mediaId} {
+        allow get: if isValidId(uid) && (
+          (mediaId in ['avatar', 'cover'] && isSignedIn()) ||
+          (mediaId in ['student_id', 'test_probe'] && (isOwner(uid) || isAdmin()))
+        );
+        allow list: if isValidId(uid) && (isOwner(uid) || isAdmin());
+        allow create, update: if isValidId(uid) &&
+          isOwner(uid) &&
+          isValidUserMedia(incoming(), uid, mediaId);
+        allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      }
     }
 
     // Public Engineering Student Profiles (Zero PII; readable by signed-in users, writable by owner)
@@ -432,6 +497,38 @@ service cloud.firestore {
     match /contact_messages/{msgId} {
       allow get, list, update, delete: if isAdmin();
       allow create: if isValidId(msgId) && isValidContact(incoming());
+    }
+
+    // Student Help Desk Tickets -> Admin Inbox & Threaded Replies
+    match /helpTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isSignedIn() && (existing().senderUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.senderUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(ticketId) && isSignedIn() &&
+        isValidHelpTicket(incoming()) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().status == 'open';
+      allow update: if isValidId(ticketId) && isSignedIn() && isValidHelpTicket(incoming()) && (
+        isAdmin() ||
+        (existing().senderUid == request.auth.uid &&
+          incoming().senderUid == existing().senderUid &&
+          incoming().ticketNumber == existing().ticketNumber &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastReplyBy', 'lastReplyAt', 'replyCount', 'updatedAt']))
+      );
+      allow delete: if isValidId(ticketId) && isAdmin();
+
+      match /replies/{replyId} {
+        allow get, list: if isValidId(ticketId) && isSignedIn() && (
+          get(/databases/$(database)/documents/helpTickets/$(ticketId)).data.senderUid == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isValidId(ticketId) && isValidId(replyId) && isSignedIn() &&
+          isValidHelpTicketReply(incoming(), ticketId) && (
+            (isAdmin() && incoming().authorRole == 'admin') ||
+            (get(/databases/$(database)/documents/helpTickets/$(ticketId)).data.senderUid == request.auth.uid && incoming().authorRole == 'student')
+          );
+        allow update, delete: if isValidId(ticketId) && isValidId(replyId) && isAdmin();
+      }
     }
 
     // ===== LEARNING & SIWES COLLECTIONS =====

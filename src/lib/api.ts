@@ -8,7 +8,8 @@ export type ApiEndpoint =
   | 'notes-chat'
   | 'cbt-generate'
   | 'siwes-match'
-  | 'logbook-help';
+  | 'logbook-help'
+  | 'help-notify';
 
 const MAX_CLIENT_PAYLOAD_BYTES = 4.6 * 1024 * 1024; // Well under Netlify's 6 MB cap
 

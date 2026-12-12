@@ -17,6 +17,7 @@ export function buildHealthPayload() {
       '/api/cbt-generate',
       '/api/siwes-match',
       '/api/logbook-help',
+      '/api/help-notify',
     ],
     timestamp: new Date().toISOString(),
   };

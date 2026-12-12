@@ -11,7 +11,7 @@ import {
   isNigerianAcademicEmail,
 } from '../data/universities';
 import { EngineeringLevel } from '../types';
-import { compressImageFile, uploadImageToStorage } from '../lib/imageUtils';
+import { compressImageFile, uploadProfileOrCoverImage } from '../lib/imageUtils';
 
 export function OnboardingPage() {
   const navigate = useNavigate();
@@ -100,11 +100,13 @@ export function OnboardingPage() {
     try {
       let idPhotoUrl = '';
       if (verifyMethod === 'student_id' && idFile && firebaseUser) {
-        const compressed = await compressImageFile(idFile, 1000, 0.8);
-        idPhotoUrl = await uploadImageToStorage(
-          `verifications/${firebaseUser.uid}/student_id_${Date.now()}.jpg`,
+        const compressed = await compressImageFile(idFile, 960, 0.72);
+        const uploaded = await uploadProfileOrCoverImage(
+          firebaseUser.uid,
+          'student_id',
           compressed
         );
+        idPhotoUrl = uploaded.url;
       }
 
       await completeOnboarding({

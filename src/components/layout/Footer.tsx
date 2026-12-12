@@ -52,8 +52,10 @@ export function Footer() {
             <ul className="space-y-2 text-sm text-slate-700 dark:text-slate-300">
               <li><Link to="/blog" className="hover:text-[#E85D04] transition-colors">Field Notes &amp; Blog</Link></li>
               <li><Link to="/about" className="hover:text-[#E85D04] transition-colors">About NIGINE</Link></li>
-              <li><Link to="/contact" className="hover:text-[#E85D04] transition-colors">Contact Desk</Link></li>
-              <li><Link to="/auth" className="hover:text-[#E85D04] transition-colors">Student Sign In</Link></li>
+              <li><Link to="/contact" className="hover:text-[#E85D04] transition-colors">Contact &amp; Help Desk</Link></li>
+              <li><Link to="/tickets" className="hover:text-[#E85D04] transition-colors">My Help Tickets</Link></li>
+              <li><Link to="/login" className="hover:text-[#E85D04] transition-colors">Student Sign In</Link></li>
+              <li><Link to="/signup" className="hover:text-[#E85D04] transition-colors">Sign Up Free</Link></li>
               {isAdmin && (
                 <li><Link to="/admin" className="hover:text-[#E85D04] transition-colors">Admin Console</Link></li>
               )}
@@ -62,7 +64,21 @@ export function Footer() {
         </div>
 
         <div className="mt-12 pt-6 border-t border-slate-200 dark:border-slate-800/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400">
-          <p>© {new Date().getFullYear()} NIGINE. Independent Nigerian Engineering Student Network.</p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p>© {new Date().getFullYear()} NIGINE. Independent Nigerian Engineering Student Network.</p>
+            <span aria-hidden="true">·</span>
+            <p>
+              Built by{' '}
+              <a
+                href="https://dannisflow.netlify.app"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-slate-700 dark:text-slate-200 hover:text-[#E85D04] underline underline-offset-2 transition-colors"
+              >
+                Dannistec
+              </a>
+            </p>
+          </div>
           <p className="font-mono">Lagos · Akure · Ife · Zaria · Nsukka · Ilorin · Benin</p>
         </div>
       </div>

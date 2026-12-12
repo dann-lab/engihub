@@ -18,8 +18,8 @@ export function ImageCropModal({
   onSave,
 }: ImageCropModalProps) {
   const isCover = mode === 'cover';
-  const outputWidth = isCover ? 1500 : 512;
-  const outputHeight = isCover ? 500 : 512;
+  const outputWidth = isCover ? 1200 : 400;
+  const outputHeight = isCover ? 400 : 400;
 
   const [imageSrc, setImageSrc] = useState<string | null>(initialFileSrc);
   const [zoom, setZoom] = useState(1.05);
@@ -104,8 +104,8 @@ export function ImageCropModal({
         zoom,
         offsetXFraction: offsetX,
         offsetYFraction: offsetY,
-        initialQuality: 0.82,
-        maxBytes: 300 * 1024,
+        initialQuality: 0.72,
+        maxBytes: 104 * 1024,
       });
       setCompressedKb(Math.max(1, Math.round(blob.size / 1024)));
       setProgress(15);
@@ -147,8 +147,8 @@ export function ImageCropModal({
             </h2>
             <p className="text-xs text-slate-500">
               {isCover
-                ? '3:1 banner · compressed automatically to 1500×500 (under 300 KB)'
-                : 'Circle avatar · compressed automatically to 512×512 (under 300 KB)'}
+                ? '3:1 banner · compressed automatically to 1200×400 (under 150 KB)'
+                : 'Circle avatar · compressed automatically to 400×400 (under 150 KB)'}
             </p>
           </div>
           <button
