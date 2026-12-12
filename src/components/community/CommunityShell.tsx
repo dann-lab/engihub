@@ -28,7 +28,7 @@ interface CommunityShellProps {
 }
 
 export function CommunityShell({ children, onSearchSubmit, onTagSelect }: CommunityShellProps) {
-  const { firebaseUser, profile } = useAuth();
+  const { firebaseUser, profile, requireVerifiedEmail } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const [searchText, setSearchText] = useState('');
@@ -73,6 +73,7 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
       navigate('/login');
       return;
     }
+    if (!requireVerifiedEmail('follow students')) return;
     const isFollowing = followingIds.has(target.uid);
     const nextSet = new Set(followingIds);
     if (isFollowing) nextSet.delete(target.uid);

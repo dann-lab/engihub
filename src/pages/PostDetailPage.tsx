@@ -14,7 +14,7 @@ import { containsProfanity, formatRelativeTime } from '../lib/moderation';
 
 export function PostDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { firebaseUser, profile } = useAuth();
+  const { firebaseUser, profile, requireVerifiedEmail } = useAuth();
   const { toast } = useToast();
   const [post, setPost] = useState<CommunityPost | null>(null);
   const [replies, setReplies] = useState<PostReply[]>([]);
@@ -59,6 +59,7 @@ export function PostDetailPage() {
   const handleReply = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser || !profile || !post || !replyText.trim()) return;
+    if (!requireVerifiedEmail('reply to posts')) return;
     if (containsProfanity(replyText)) {
       toast('Keep replies respectful for all students.', 'error');
       return;

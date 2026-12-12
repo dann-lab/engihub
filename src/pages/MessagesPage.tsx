@@ -20,7 +20,7 @@ import { Avatar } from '../components/ui/Avatar';
 import { formatRelativeTime } from '../lib/moderation';
 
 export function MessagesPage() {
-  const { firebaseUser, profile } = useAuth();
+  const { firebaseUser, profile, requireVerifiedEmail } = useAuth();
   const { toast } = useToast();
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [mutuals, setMutuals] = useState<StudentProfile[]>([]);
@@ -90,6 +90,7 @@ export function MessagesPage() {
 
   const startConversation = async (peer: StudentProfile) => {
     if (!firebaseUser || !profile) return;
+    if (!requireVerifiedEmail('message classmates')) return;
     const sorted = [firebaseUser.uid, peer.uid].sort();
     const convId = `${sorted[0]}_${sorted[1]}`;
     const now = new Date().toISOString();
@@ -132,6 +133,7 @@ export function MessagesPage() {
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser || !activeConv || !text.trim()) return;
+    if (!requireVerifiedEmail('send direct messages')) return;
     setSending(true);
     try {
       const now = new Date().toISOString();

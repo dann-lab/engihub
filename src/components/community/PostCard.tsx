@@ -41,7 +41,7 @@ export function PostCard({
   onQuoteClick,
   onDeleted,
 }: PostCardProps) {
-  const { firebaseUser, profile, userPrivate, isAdmin, toggleBookmark, toggleBlockUser, toggleMuteUser } = useAuth();
+  const { firebaseUser, profile, userPrivate, isAdmin, requireVerifiedEmail, toggleBookmark, toggleBlockUser, toggleMuteUser } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -58,6 +58,7 @@ export function PostCard({
       navigate('/login');
       return;
     }
+    if (!requireVerifiedEmail('star posts')) return;
     const next = !isStarred;
     if (next) {
       setStarBurst(true);
@@ -121,6 +122,7 @@ export function PostCard({
       navigate('/login');
       return;
     }
+    if (!requireVerifiedEmail('repost updates')) return;
     try {
       const now = new Date().toISOString();
       const repostId = `rp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;

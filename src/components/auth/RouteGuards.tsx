@@ -131,31 +131,17 @@ export function RequireAdmin({ children }: { children: React.ReactNode }) {
 /**
  * Wraps /login, /signup, /auth, and /forgot-password.
  * Renders IMMEDIATELY without waiting on Firebase Auth.
- * Once Firebase confirms an active user:
- *  - Fully onboarded users -> home feed (/community or `from`)
- *  - Incomplete users -> /onboarding
+ * Once Firebase confirms an active user with a completed profile,
+ * redirects directly to the home feed (/community or `from`).
+ * Incomplete-profile users stay on AuthPage so they can see the switch-account / continue prompt.
  */
 export function PublicOnlyAuthRoute({ children }: { children: React.ReactNode }) {
-  const { authStatus, firebaseUser, profile, profileHydrated, needsOnboarding } = useAuth();
+  const { authStatus, firebaseUser, profile, profileHydrated } = useAuth();
   const [params] = useSearchParams();
 
-  if (authStatus === 'signedIn' && firebaseUser && profileHydrated) {
+  if (authStatus === 'signedIn' && firebaseUser && profileHydrated && profile) {
     const destination = sanitizeReturnPath(params.get('from'));
-    if (profile) {
-      return <Navigate to={destination} replace />;
-    }
-    if (needsOnboarding) {
-      return (
-        <Navigate
-          to={
-            destination && destination !== '/community'
-              ? `/onboarding?from=${encodeURIComponent(destination)}`
-              : '/onboarding'
-          }
-          replace
-        />
-      );
-    }
+    return <Navigate to={destination} replace />;
   }
 
   return <>{children}</>;

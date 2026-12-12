@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, Menu, Moon, Search, Shield, Sun, X } from 'lucide-react';
+import { Bell, LogOut, Menu, Moon, Search, Shield, Sun, X } from 'lucide-react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { NigineLogo } from '../ui/NigineLogo';
 import { Avatar } from '../ui/Avatar';
@@ -31,7 +31,7 @@ const EXTRA_MOBILE_LINKS = [
 
 export function Navbar() {
   const { theme, toggleTheme } = useTheme();
-  const { authStatus, firebaseUser, profile, isAdmin } = useAuth();
+  const { authStatus, firebaseUser, profile, isAdmin, logout } = useAuth();
   const isSignedIn = authStatus === 'signedIn' && Boolean(firebaseUser);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -158,6 +158,23 @@ export function Navbar() {
                   </span>
                 </Link>
               </div>
+            ) : isSignedIn && firebaseUser ? (
+              <div className="hidden sm:flex items-center gap-2">
+                <Link
+                  to="/onboarding"
+                  className="inline-flex items-center rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-[#E85D04] transition-colors whitespace-nowrap"
+                >
+                  Continue setup
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void logout({ redirectTo: '/login' })}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 dark:border-rose-800 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors whitespace-nowrap"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Log out
+                </button>
+              </div>
             ) : (
               <div className="hidden sm:flex items-center gap-2">
                 <Link
@@ -244,6 +261,22 @@ export function Navbar() {
                       )}
                     </Link>
                   </>
+                ) : isSignedIn && firebaseUser ? (
+                  <div className="w-full grid grid-cols-2 gap-2.5">
+                    <Link
+                      to="/onboarding"
+                      className="text-center rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-3 text-sm font-semibold text-slate-900 dark:text-slate-100"
+                    >
+                      Continue setup
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => void logout({ redirectTo: '/login' })}
+                      className="text-center rounded-lg border border-rose-300 dark:border-rose-800 px-4 py-3 text-sm font-semibold text-rose-600 dark:text-rose-400"
+                    >
+                      Log out
+                    </button>
+                  </div>
                 ) : (
                   <div className="w-full grid grid-cols-2 gap-2.5">
                     <Link

@@ -35,6 +35,7 @@ export type AuthFlowStep =
   | 'authentication'
   | 'google-signin'
   | 'password-reset'
+  | 'email-verification'
   | 'profile-read'
   | 'profile-create'
   | 'firestore';
@@ -46,6 +47,7 @@ export interface StructuredAppError {
   friendlyMessage: string;
   isUnknown: boolean;
   needsNewTab?: boolean;
+  path?: string;
 }
 
 export function isRunningInIframe(): boolean {
@@ -93,7 +95,7 @@ export function handleFirestoreError(
  * specific friendly messages, iframe/popup detection, and unknown-code flagging.
  */
 export function mapAuthStepError(
-  step: 'authentication' | 'google-signin' | 'password-reset',
+  step: 'authentication' | 'google-signin' | 'password-reset' | 'email-verification',
   rawError: unknown
 ): StructuredAppError {
   const errObj = (rawError || {}) as {
@@ -252,6 +254,34 @@ export function mapAuthStepError(
         friendlyMessage: 'This account has been disabled. Contact support.',
         isUnknown: false,
       };
+    case 'auth/expired-action-code':
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage: 'That verification link has expired. Request a new verification email below.',
+        isUnknown: false,
+      };
+    case 'auth/invalid-action-code':
+    case 'auth/user-mismatch':
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage:
+          'That verification link is invalid or was already used. Sign in or request a new link below.',
+        isUnknown: false,
+      };
+    case 'auth/unauthorized-continue-uri':
+    case 'auth/invalid-continue-uri':
+      return {
+        step,
+        code,
+        rawMessage,
+        friendlyMessage:
+          'This domain is not authorized for email verification redirects yet. Add it under Firebase Console > Authentication > Settings > Authorized domains.',
+        isUnknown: false,
+      };
     default: {
       const iframeStorageIssue =
         step === 'google-signin' &&
@@ -286,20 +316,24 @@ export function mapAuthStepError(
 
 /**
  * Classifies Firestore errors after login (profile-read / profile-create / general writes),
- * explicitly flagging permission-denied and database-not-found with active project & database IDs.
+ * explicitly logging projectId, databaseId, uid, and the exact path that was denied.
  */
 export function mapFirestoreStepError(
   step: 'profile-read' | 'profile-create' | 'firestore',
   err: unknown,
-  fallback = 'Could not access your account data right now. Check your internet and try again.'
+  fallback = 'Could not access your account data right now. Check your internet and try again.',
+  path?: string
 ): StructuredAppError {
   const code = String((err as { code?: string })?.code || 'firestore/unknown');
   const rawMessage = err instanceof Error ? err.message : String(err || '');
   const lower = rawMessage.toLowerCase();
+  const uid = auth.currentUser?.uid || null;
 
   console.error(`[Firestore Step: ${step}]`, {
     code,
     message: rawMessage,
+    uid,
+    path: path || '(unspecified)',
     projectId: firebasePublicConfig.projectId || '(unset)',
     databaseId: firestoreDatabaseId,
     configSource: firebaseConfigSource,
@@ -313,6 +347,7 @@ export function mapFirestoreStepError(
       rawMessage,
       friendlyMessage: 'That username is taken. Try another one.',
       isUnknown: false,
+      path,
     };
   }
 
@@ -321,16 +356,20 @@ export function mapFirestoreStepError(
       step,
       code: 'permission-denied',
       rawMessage,
-      friendlyMessage: `Firestore permission denied during ${step.replace('-', ' ')} (project: ${
-        firebasePublicConfig.projectId || 'unset'
-      }, database: ${firestoreDatabaseId}). Check that Firestore rules are published for this database.`,
+      friendlyMessage: `Firestore permission denied${path ? ` on ${path}` : ''} during ${step.replace(
+        '-',
+        ' '
+      )} (project: ${firebasePublicConfig.projectId || 'unset'}, database: ${firestoreDatabaseId}, uid: ${
+        uid || 'none'
+      }).`,
       isUnknown: false,
+      path,
     };
   }
 
   if (
     code === 'not-found' ||
-    lower.includes('database') && lower.includes('not found') ||
+    (lower.includes('database') && lower.includes('not found')) ||
     lower.includes('does not exist')
   ) {
     return {
@@ -341,6 +380,7 @@ export function mapFirestoreStepError(
         firebasePublicConfig.projectId || 'unset'
       }". Check VITE_FIREBASE_DATABASE_ID or firebase-applet-config.json.`,
       isUnknown: false,
+      path,
     };
   }
 
@@ -351,6 +391,7 @@ export function mapFirestoreStepError(
       rawMessage,
       friendlyMessage: 'Check your internet connection and try again.',
       isUnknown: false,
+      path,
     };
   }
 
@@ -361,6 +402,7 @@ export function mapFirestoreStepError(
       rawMessage,
       friendlyMessage: 'That record already exists. Try a different username.',
       isUnknown: false,
+      path,
     };
   }
 
@@ -371,6 +413,7 @@ export function mapFirestoreStepError(
       rawMessage,
       friendlyMessage: 'Database is temporarily busy. Please try again in a moment.',
       isUnknown: false,
+      path,
     };
   }
 
@@ -380,6 +423,7 @@ export function mapFirestoreStepError(
     rawMessage,
     friendlyMessage: fallback,
     isUnknown: true,
+    path,
   };
 }
 

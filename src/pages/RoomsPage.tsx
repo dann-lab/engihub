@@ -15,7 +15,7 @@ import { ENGINEERING_DISCIPLINES } from '../data/universities';
 
 export function RoomsPage() {
   const { roomId } = useParams<{ roomId?: string }>();
-  const { firebaseUser, profile } = useAuth();
+  const { firebaseUser, profile, requireVerifiedEmail } = useAuth();
   const { toast } = useToast();
   const [rooms, setRooms] = useState<CommunityRoom[]>(SEED_ROOMS);
   const [category, setCategory] = useState<'all' | 'university' | 'discipline' | 'project'>('all');
@@ -74,6 +74,7 @@ export function RoomsPage() {
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser || !profile || roomName.trim().length < 3) return;
+    if (!requireVerifiedEmail('create rooms')) return;
     const slug = slugify(roomName) || `room-${Date.now()}`;
     const id = `${slug}_${Math.random().toString(36).slice(2, 5)}`;
     try {
@@ -167,7 +168,10 @@ export function RoomsPage() {
         {firebaseUser && profile && (
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
+            onClick={() => {
+              if (!requireVerifiedEmail('create rooms')) return;
+              setCreateOpen(true);
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#E85D04] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#d15203]"
           >
             <Plus className="w-3.5 h-3.5" /> New Room

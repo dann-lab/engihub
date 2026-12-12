@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { useNavigate } from 'react-router-dom';
 import {
   User,
+  applyActionCode,
   createUserWithEmailAndPassword,
   getRedirectResult,
   onAuthStateChanged,
@@ -85,14 +86,22 @@ interface AuthContextValue {
   needsOnboarding: boolean;
   sessionMessage: string;
   profileError: StructuredAppError | null;
+  verificationModalAction: string | null;
+  openVerificationPrompt: (actionLabel?: string) => void;
+  closeVerificationPrompt: () => void;
+  requireVerifiedEmail: (actionLabel: string) => boolean;
   clearSessionMessage: () => void;
   clearProfileError: () => void;
-  signUpWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (
+    email: string,
+    password: string
+  ) => Promise<{ verificationSent: boolean; verificationError?: string }>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   resendVerificationEmail: () => Promise<void>;
   refreshVerificationStatus: () => Promise<boolean>;
+  applyVerificationCode: (oobCode: string) => Promise<{ ok: boolean; email?: string; error?: StructuredAppError }>;
   logout: (options?: { reason?: string; redirectTo?: string }) => Promise<void>;
   checkUsernameAvailable: (username: string) => Promise<boolean>;
   completeOnboarding: (payload: OnboardingPayload) => Promise<void>;
@@ -177,11 +186,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profileHydrated, setProfileHydrated] = useState<boolean>(false);
   const [sessionMessage, setSessionMessage] = useState('');
   const [profileError, setProfileError] = useState<StructuredAppError | null>(null);
+  const [verificationModalAction, setVerificationModalAction] = useState<string | null>(null);
 
   const ensuredUidRef = useRef<string | null>(null);
   const loggingOutRef = useRef(false);
   const docUnsubsRef = useRef<Array<() => void>>([]);
   const latestUidRef = useRef<string | null>(null);
+
+  const openVerificationPrompt = useCallback((actionLabel = 'continue') => {
+    setVerificationModalAction(actionLabel);
+  }, []);
+
+  const closeVerificationPrompt = useCallback(() => {
+    setVerificationModalAction(null);
+  }, []);
 
   const clearSessionMessage = useCallback(() => {
     setSessionMessage('');
@@ -221,6 +239,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfile(null);
         setProfileHydrated(false);
         setProfileError(null);
+        setVerificationModalAction(null);
         setAuthStatus('signedOut');
 
         if (options?.reason) {
@@ -395,16 +414,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (readFailed) return;
 
       try {
-        // Ensure a fresh ID token is attached before writing
-        await firebaseUser.getIdToken();
+        // Ensure a fresh ID token is attached before any Firestore write
+        await firebaseUser.getIdToken(true);
       } catch {
         // ignore; write will report real code if unauthenticated
       }
 
       if (!latestPriv) {
+        const userDocPath = `users/${uid}`;
         try {
           const defaultPriv = buildDefaultPrivateDoc(firebaseUser, Boolean(latestProf));
-          await setDoc(doc(db, 'users', uid), defaultPriv);
+          await setDoc(doc(db, 'users', uid), defaultPriv, { merge: true });
           latestPriv = defaultPriv;
           if (!cancelled) {
             setUserPrivate(defaultPriv);
@@ -415,7 +435,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const mapped = mapFirestoreStepError(
             'profile-create',
             createPrivErr,
-            'Signed in, but could not initialize your private user record.'
+            'Signed in, but could not initialize your private user record.',
+            userDocPath
           );
           if (!cancelled) setProfileError(mapped);
           return;
@@ -452,14 +473,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           await runTransaction(db, async (tx) => {
             const unameRef = doc(db, 'usernames', fallbackHandle);
             const unameSnap = await tx.get(unameRef);
-            if (!unameSnap.exists()) {
+            if (!unameSnap.exists() || unameSnap.data()?.uid === uid) {
               tx.set(unameRef, {
                 uid,
                 username: fallbackHandle,
-                createdAt: now,
+                createdAt: unameSnap.exists() ? unameSnap.data()?.createdAt || now : now,
               });
             }
-            tx.set(doc(db, 'profiles', uid), repairedProfile);
+            tx.set(doc(db, 'profiles', uid), repairedProfile, { merge: true });
           });
 
           latestProf = repairedProfile;
@@ -472,7 +493,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const mapped = mapFirestoreStepError(
             'profile-create',
             repairErr,
-            'Signed in, but could not restore your profile record.'
+            'Signed in, but could not restore your profile record.',
+            `profiles/${uid}`
           );
           if (!cancelled) setProfileError(mapped);
         }
@@ -573,7 +595,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [firebaseUser]);
 
   const loading = authStatus === 'loading';
-  const isEmailVerified = Boolean(firebaseUser?.emailVerified);
+  const isGoogleUser = Boolean(
+    firebaseUser?.providerData?.some((p) => p.providerId === 'google.com')
+  );
+  const isEmailVerified = Boolean(firebaseUser?.emailVerified || isGoogleUser);
   const isAdmin = Boolean(
     authStatus === 'signedIn' &&
       firebaseUser &&
@@ -585,17 +610,113 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     authStatus === 'signedIn' && firebaseUser && profileHydrated && !profile && !profileError
   );
 
-  const signUpWithEmail = useCallback(async (email: string, password: string) => {
-    setSessionMessage('');
-    setProfileError(null);
-    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    await cred.user.getIdToken(true).catch(() => {});
-    setWasSignedInHint(true);
-    setWasSignedInHintState(true);
-    sendEmailVerification(cred.user).catch((err) => {
-      console.error('[Auth Step: verification-email]', (err as { code?: string })?.code, err);
-    });
+  const requireVerifiedEmail = useCallback(
+    (actionLabel: string) => {
+      if (!auth.currentUser) return false;
+      if (
+        auth.currentUser.emailVerified ||
+        auth.currentUser.providerData?.some((p) => p.providerId === 'google.com')
+      ) {
+        return true;
+      }
+      setVerificationModalAction(actionLabel);
+      return false;
+    },
+    []
+  );
+
+  const sendVerificationEmailWithContinueUrl = useCallback(async (user: User) => {
+    const continueUrl =
+      typeof window !== 'undefined' ? `${window.location.origin}/verify-email` : '';
+    if (continueUrl) {
+      try {
+        await sendEmailVerification(user, {
+          url: continueUrl,
+          handleCodeInApp: true,
+        });
+        return;
+      } catch (err: unknown) {
+        const code = String((err as { code?: string })?.code || '');
+        if (
+          code !== 'auth/unauthorized-continue-uri' &&
+          code !== 'auth/invalid-continue-uri' &&
+          code !== 'auth/missing-continue-uri'
+        ) {
+          throw err;
+        }
+        console.warn('[Auth Step: email-verification] Continue URI unauthorized; falling back.', {
+          continueUrl,
+          code,
+        });
+      }
+    }
+    await sendEmailVerification(user);
   }, []);
+
+  // Automatically clear verification banner once the user verifies in another tab
+  useEffect(() => {
+    if (authStatus !== 'signedIn' || !firebaseUser || isEmailVerified) return;
+    let active = true;
+
+    const checkSilently = async () => {
+      if (!active || !auth.currentUser) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      try {
+        await reload(auth.currentUser);
+        if (!active || !auth.currentUser) return;
+        if (auth.currentUser.emailVerified) {
+          await auth.currentUser.getIdToken(true);
+          if (active && auth.currentUser) {
+            setFirebaseUser({ ...auth.currentUser } as User);
+            setVerificationModalAction(null);
+          }
+        }
+      } catch {
+        // Silent background check; ignore transient offline/rate errors
+      }
+    };
+
+    const onFocus = () => {
+      void checkSilently();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkSilently();
+      }
+    };
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = window.setInterval(() => {
+      void checkSilently();
+    }, 6500);
+
+    return () => {
+      active = false;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(interval);
+    };
+  }, [authStatus, firebaseUser, isEmailVerified]);
+
+  const signUpWithEmail = useCallback(
+    async (email: string, password: string) => {
+      setSessionMessage('');
+      setProfileError(null);
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      await cred.user.getIdToken(true).catch(() => {});
+      setWasSignedInHint(true);
+      setWasSignedInHintState(true);
+      try {
+        await sendVerificationEmailWithContinueUrl(cred.user);
+        return { verificationSent: true };
+      } catch (err: unknown) {
+        const mapped = mapAuthStepError('email-verification', err);
+        return { verificationSent: false, verificationError: mapped.friendlyMessage };
+      }
+    },
+    [sendVerificationEmailWithContinueUrl]
+  );
 
   const signInWithEmail = useCallback(async (email: string, password: string) => {
     setSessionMessage('');
@@ -650,31 +771,54 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resendVerificationEmail = useCallback(async () => {
-    if (!auth.currentUser) throw new Error('No active account');
-    await sendEmailVerification(auth.currentUser);
-  }, []);
+    if (!auth.currentUser) throw new Error('Sign in first to resend a verification email.');
+    await sendVerificationEmailWithContinueUrl(auth.currentUser);
+  }, [sendVerificationEmailWithContinueUrl]);
 
   const refreshVerificationStatus = useCallback(async () => {
     if (!auth.currentUser) return false;
     await reload(auth.currentUser);
     const refreshed = auth.currentUser;
-    if (refreshed.emailVerified) {
+    const verified = Boolean(
+      refreshed.emailVerified ||
+        refreshed.providerData?.some((p) => p.providerId === 'google.com')
+    );
+    if (verified) {
       await refreshed.getIdToken(true);
       setFirebaseUser({ ...refreshed } as User);
+      setVerificationModalAction(null);
       return true;
     }
     return false;
   }, []);
 
+  const applyVerificationCode = useCallback(async (oobCode: string) => {
+    try {
+      await applyActionCode(auth, oobCode);
+      if (auth.currentUser) {
+        await reload(auth.currentUser);
+        await auth.currentUser.getIdToken(true);
+        setFirebaseUser({ ...auth.currentUser } as User);
+        setVerificationModalAction(null);
+        return { ok: true, email: auth.currentUser.email || undefined };
+      }
+      return { ok: true };
+    } catch (err: unknown) {
+      const mapped = mapAuthStepError('email-verification', err);
+      return { ok: false, error: mapped };
+    }
+  }, []);
+
   const checkUsernameAvailable = useCallback(async (raw: string) => {
     const clean = raw.trim().toLowerCase();
     if (!/^[a-z0-9_]{3,30}$/.test(clean)) return false;
+    const path = `usernames/${clean}`;
     try {
       const snap = await getDoc(doc(db, 'usernames', clean));
       if (!snap.exists()) return true;
       return snap.data()?.uid === auth.currentUser?.uid;
     } catch (err) {
-      mapFirestoreStepError('profile-read', err, 'Could not check username availability.');
+      mapFirestoreStepError('profile-read', err, 'Could not check username availability.', path);
       return false;
     }
   }, []);
@@ -684,14 +828,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await auth.authStateReady();
     }
     const user = auth.currentUser;
-    if (!user) throw new Error('Sign in required');
+    if (!user) throw new Error('Sign in required before creating your profile.');
 
     // Force fresh ID token so Firestore security rules always see verified request.auth.uid
     try {
       await user.getIdToken(true);
     } catch (tokErr) {
-      console.error('[Auth Step: profile-create] Could not refresh ID token:', tokErr);
-      throw new Error('Your session is not ready yet. Please sign in again.');
+      console.error('[Auth Step: profile-create] Could not refresh ID token:', {
+        uid: user.uid,
+        projectId: firebasePublicConfig.projectId,
+        databaseId: firestoreDatabaseId,
+        err: tokErr,
+      });
+      throw new Error('Your session is not ready yet. Please log out and sign in again.');
     }
 
     const cleanUsername = payload.username.trim().toLowerCase();
@@ -701,7 +850,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const now = new Date().toISOString();
     const inst = NIGERIAN_INSTITUTIONS.find((i) => i.name === payload.university);
-    // Always create as 'student' on client; admin permissions are checked via verified admin claim or backend.
+    // Client always registers as 'student'; admin access is verified via backend claim or admin user doc.
     const role: 'student' = 'student';
 
     const privateDoc: UserPrivate = {
@@ -743,11 +892,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       updatedAt: now,
     };
 
-    console.info('[Firestore Step: profile-create] Creating profile', {
+    const usernamePath = `usernames/${cleanUsername}`;
+    const userPath = `users/${user.uid}`;
+    const profilePath = `profiles/${user.uid}`;
+    let activeWritePath = `${usernamePath} + ${userPath} + ${profilePath}`;
+
+    console.info('[Firestore Step: profile-create] Starting atomic onboarding transaction', {
       uid: user.uid,
       username: cleanUsername,
       projectId: firebasePublicConfig.projectId,
       databaseId: firestoreDatabaseId,
+      paths: [usernamePath, userPath, profilePath],
     });
 
     try {
@@ -756,35 +911,83 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const userRef = doc(db, 'users', user.uid);
         const profileRef = doc(db, 'profiles', user.uid);
 
-        const [existingClaim, existingUser] = await Promise.all([
+        activeWritePath = `${usernamePath}, ${userPath}, ${profilePath} (tx.get)`;
+        const [existingClaim, existingUser, existingProfile] = await Promise.all([
           tx.get(usernameRef),
           tx.get(userRef),
+          tx.get(profileRef),
         ]);
 
         if (existingClaim.exists() && existingClaim.data().uid !== user.uid) {
           throw new Error('That username is taken. Try another one.');
         }
 
-        if (!existingClaim.exists()) {
-          tx.set(usernameRef, {
-            uid: user.uid,
-            username: cleanUsername,
-            createdAt: now,
-          });
-        }
+        // 1. Idempotent username reservation (if already owned by this uid, update/preserve cleanly)
+        activeWritePath = usernamePath;
+        tx.set(usernameRef, {
+          uid: user.uid,
+          username: cleanUsername,
+          createdAt: existingClaim.exists() ? existingClaim.data()?.createdAt || now : now,
+        });
 
+        // 2. Safe retry on users/{uid} using set(..., { merge: true })
+        activeWritePath = userPath;
         if (existingUser.exists()) {
-          tx.update(userRef, {
-            referredBy: privateDoc.referredBy,
-            verificationStatus: privateDoc.verificationStatus,
-            onboarded: true,
-            updatedAt: now,
-          });
+          const prevUser = existingUser.data() as Partial<UserPrivate>;
+          tx.set(
+            userRef,
+            {
+              uid: user.uid,
+              email: (user.email || prevUser.email || '').slice(0, 200),
+              role: prevUser.role || 'student',
+              referredBy: privateDoc.referredBy,
+              verificationStatus:
+                prevUser.verificationStatus === 'approved'
+                  ? 'approved'
+                  : privateDoc.verificationStatus,
+              onboarded: true,
+              createdAt: prevUser.createdAt || now,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
         } else {
-          tx.set(userRef, privateDoc);
+          tx.set(userRef, privateDoc, { merge: true });
         }
 
-        tx.set(profileRef, profileDoc);
+        // 3. Safe create or idempotent retry merge on profiles/{uid}
+        activeWritePath = profilePath;
+        if (existingProfile.exists()) {
+          const prevProf = existingProfile.data() as Partial<StudentProfile>;
+          tx.set(
+            profileRef,
+            {
+              uid: user.uid,
+              fullName: profileDoc.fullName,
+              username: cleanUsername,
+              university: profileDoc.university,
+              universityShort: profileDoc.universityShort,
+              discipline: profileDoc.discipline,
+              level: profileDoc.level,
+              bio: profileDoc.bio,
+              website: prevProf.website ?? '',
+              avatarUrl: prevProf.avatarUrl || profileDoc.avatarUrl,
+              bannerUrl: prevProf.bannerUrl || '',
+              isNigerianStudent: true,
+              verifiedStudent: Boolean(prevProf.verifiedStudent),
+              starsReceived: typeof prevProf.starsReceived === 'number' ? prevProf.starsReceived : 0,
+              referralsCount: typeof prevProf.referralsCount === 'number' ? prevProf.referralsCount : 0,
+              followersCount: typeof prevProf.followersCount === 'number' ? prevProf.followersCount : 0,
+              followingCount: typeof prevProf.followingCount === 'number' ? prevProf.followingCount : 0,
+              role: prevProf.role || role,
+              joinedAt: prevProf.joinedAt || now,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+        } else {
+          tx.set(profileRef, profileDoc);
+        }
       });
 
       setProfile(profileDoc);
@@ -796,11 +999,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         profileDoc as unknown as Record<string, unknown>,
         privateDoc as unknown as Record<string, unknown>
       );
+
+      try {
+        window.localStorage.removeItem(`nigine_onboarding_draft_${user.uid}`);
+      } catch {
+        // ignore
+      }
     } catch (err) {
       const mapped = mapFirestoreStepError(
         'profile-create',
         err,
-        'Could not finish onboarding. Try again.'
+        `Could not finish onboarding at ${activeWritePath}. Try again.`,
+        activeWritePath
       );
       throw new Error(mapped.friendlyMessage);
     }
@@ -808,61 +1018,69 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     firebaseUpdateProfile(user, { displayName: profileDoc.fullName }).catch(() => {});
 
     if (payload.verificationMethod && payload.verificationMethod !== 'none') {
+      const verPath = `verification_requests/${user.uid}`;
       try {
-        await setDoc(doc(db, 'verification_requests', user.uid), {
-          uid: user.uid,
-          fullName: profileDoc.fullName,
-          username: cleanUsername,
-          university: payload.university,
-          method: payload.verificationMethod,
-          schoolEmail: payload.schoolEmail?.trim() || '',
-          idPhotoUrl: payload.idPhotoUrl || '',
-          status: 'pending',
-          createdAt: now,
-        });
+        await setDoc(
+          doc(db, 'verification_requests', user.uid),
+          {
+            uid: user.uid,
+            fullName: profileDoc.fullName,
+            username: cleanUsername,
+            university: payload.university,
+            method: payload.verificationMethod,
+            schoolEmail: payload.schoolEmail?.trim() || '',
+            idPhotoUrl: payload.idPhotoUrl || '',
+            status: 'pending',
+            createdAt: now,
+          },
+          { merge: true }
+        );
       } catch (err) {
-        console.error('[Firestore Step: verification-create]', {
-          projectId: firebasePublicConfig.projectId,
-          databaseId: firestoreDatabaseId,
-          err,
-        });
+        mapFirestoreStepError('profile-create', err, 'Could not submit verification request.', verPath);
       }
     }
 
     const refUsername = payload.referredBy?.trim().toLowerCase();
     if (refUsername && refUsername !== cleanUsername) {
+      let refPath = `usernames/${refUsername}`;
       try {
         const refSnap = await getDoc(doc(db, 'usernames', refUsername));
         if (refSnap.exists()) {
           const inviterUid = refSnap.data().uid as string;
           if (inviterUid && inviterUid !== user.uid) {
-            await setDoc(doc(db, 'invites', `${inviterUid}_${user.uid}`), {
-              inviterUid,
-              inviterUsername: refUsername,
-              inviteeUid: user.uid,
-              inviteeName: profileDoc.fullName,
-              inviteeUsername: cleanUsername,
-              createdAt: now,
-            });
-            await updateDoc(doc(db, 'profiles', inviterUid), {
-              referralsCount: increment(1),
-              starsReceived: increment(5),
-              updatedAt: now,
-            });
-            await setDoc(doc(db, 'notifications', `inv_${inviterUid}_${user.uid}`), {
-              recipientUid: inviterUid,
-              actorUid: user.uid,
-              actorName: profileDoc.fullName,
-              actorUsername: cleanUsername,
-              type: 'invite',
-              preview: 'joined NIGINE with your invite link (+5 bonus stars)',
-              read: false,
-              createdAt: now,
-            });
+            refPath = `invites/${inviterUid}_${user.uid}`;
+            const inviteSnap = await getDoc(doc(db, 'invites', `${inviterUid}_${user.uid}`));
+            if (!inviteSnap.exists()) {
+              await setDoc(doc(db, 'invites', `${inviterUid}_${user.uid}`), {
+                inviterUid,
+                inviterUsername: refUsername,
+                inviteeUid: user.uid,
+                inviteeName: profileDoc.fullName,
+                inviteeUsername: cleanUsername,
+                createdAt: now,
+              });
+              refPath = `profiles/${inviterUid}`;
+              await updateDoc(doc(db, 'profiles', inviterUid), {
+                referralsCount: increment(1),
+                starsReceived: increment(5),
+                updatedAt: now,
+              });
+              refPath = `notifications/inv_${inviterUid}_${user.uid}`;
+              await setDoc(doc(db, 'notifications', `inv_${inviterUid}_${user.uid}`), {
+                recipientUid: inviterUid,
+                actorUid: user.uid,
+                actorName: profileDoc.fullName,
+                actorUsername: cleanUsername,
+                type: 'invite',
+                preview: 'joined NIGINE with your invite link (+5 bonus stars)',
+                read: false,
+                createdAt: now,
+              });
+            }
           }
         }
-      } catch {
-        // Non-blocking referral attribution
+      } catch (err) {
+        mapFirestoreStepError('profile-create', err, 'Referral attribution skipped.', refPath);
       }
     }
   }, []);
@@ -987,6 +1205,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         needsOnboarding,
         sessionMessage,
         profileError,
+        verificationModalAction,
+        openVerificationPrompt,
+        closeVerificationPrompt,
+        requireVerifiedEmail,
         clearSessionMessage,
         clearProfileError,
         signUpWithEmail,
@@ -995,6 +1217,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         resetPassword,
         resendVerificationEmail,
         refreshVerificationStatus,
+        applyVerificationCode,
         logout,
         checkUsernameAvailable,
         completeOnboarding,

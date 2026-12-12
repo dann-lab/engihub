@@ -17,7 +17,7 @@ export function InvitesPage() {
   const [tab, setTab] = useState<'invite' | 'scanner'>(
     params.get('tab') === 'scanner' ? 'scanner' : 'invite'
   );
-  const { firebaseUser, profile } = useAuth();
+  const { firebaseUser, profile, isEmailVerified, requireVerifiedEmail } = useAuth();
   const { toast } = useToast();
   const [qrUrl, setQrUrl] = useState('');
   const [referrals, setReferrals] = useState<InviteReferral[]>([]);
@@ -116,6 +116,18 @@ export function InvitesPage() {
           </div>
         ) : (
           <div className="space-y-6">
+            {!isEmailVerified && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-900 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
+                <span>Verify your email before sharing or downloading your invite link.</span>
+                <Link
+                  to="/verify-email"
+                  className="rounded-lg bg-[#E85D04] px-3 py-1.5 font-semibold text-white hover:bg-[#d15203]"
+                >
+                  Verify email
+                </Link>
+              </div>
+            )}
+
             {/* QR Card */}
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#151B23] p-6 flex flex-col items-center text-center space-y-4">
               {qrUrl ? (
@@ -136,6 +148,7 @@ export function InvitesPage() {
                   <button
                     type="button"
                     onClick={() => {
+                      if (!requireVerifiedEmail('invite classmates')) return;
                       navigator.clipboard?.writeText(inviteLink);
                       toast('Invite link copied!', 'success');
                     }}
@@ -147,6 +160,7 @@ export function InvitesPage() {
                     <button
                       type="button"
                       onClick={() => {
+                        if (!requireVerifiedEmail('invite classmates')) return;
                         downloadDataUrl(qrUrl, `nigine-invite-${profile.username}.png`);
                         toast('Branded QR PNG downloaded.', 'success');
                       }}

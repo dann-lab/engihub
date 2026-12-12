@@ -48,7 +48,14 @@ import { ENGINEERING_DISCIPLINES, LEVELS } from '../data/universities';
 
 export function ProfilePage() {
   const { username } = useParams<{ username: string }>();
-  const { firebaseUser, profile: myProfile, updateMyProfile, logout } = useAuth();
+  const {
+    firebaseUser,
+    profile: myProfile,
+    isEmailVerified,
+    requireVerifiedEmail,
+    updateMyProfile,
+    logout,
+  } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
 
@@ -212,6 +219,7 @@ export function ProfilePage() {
       navigate('/login');
       return;
     }
+    if (!requireVerifiedEmail('follow students')) return;
     const next = !isFollowing;
     setIsFollowing(next);
     setViewedProfile((p) =>
@@ -684,8 +692,32 @@ export function ProfilePage() {
               Save Changes
             </button>
 
-            <div className="pt-4 mt-2 border-t border-slate-200 dark:border-slate-800 space-y-2">
-              <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500">
+            <div className="pt-4 mt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs">
+                <div>
+                  <p className="font-semibold text-slate-900 dark:text-white">Email Verification</p>
+                  <p className="text-[11px] text-slate-500">
+                    {isEmailVerified
+                      ? 'Verified — posting, messaging, and invites enabled.'
+                      : 'Unverified — verify to unlock posting, messaging, and invites.'}
+                  </p>
+                </div>
+                {isEmailVerified ? (
+                  <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                    Verified
+                  </span>
+                ) : (
+                  <Link
+                    to="/verify-email"
+                    onClick={() => setEditOpen(false)}
+                    className="rounded-md bg-[#E85D04] px-2.5 py-1 text-[11px] font-semibold text-white shrink-0"
+                  >
+                    Verify
+                  </Link>
+                )}
+              </div>
+
+              <p className="text-[11px] font-mono uppercase tracking-wider text-slate-500 pt-1">
                 Privacy &amp; Your Data
               </p>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">

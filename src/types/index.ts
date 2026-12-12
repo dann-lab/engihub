@@ -37,6 +37,7 @@ export interface UserPrivate {
   examTitle?: string;
   preferredTutorStyle?: TutorMode;
   siwesProfile?: SiwesStudentProfile;
+  onboardingDraft?: Record<string, unknown>;
   onboarded: boolean;
   createdAt: string;
   updatedAt?: string;

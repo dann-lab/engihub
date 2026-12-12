@@ -16,6 +16,10 @@ import { OfflineIndicator } from './components/ui/OfflineIndicator';
 import { Navbar } from './components/layout/Navbar';
 import { Footer } from './components/layout/Footer';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
+import {
+  EmailVerificationBanner,
+  EmailVerificationModal,
+} from './components/auth/EmailVerificationUI';
 
 const CustomCursor = lazy(() =>
   import('./components/ui/CustomCursor').then((m) => ({ default: m.CustomCursor }))
@@ -37,6 +41,7 @@ const BlogPage = lazy(() => import('./pages/BlogPage').then((m) => ({ default: m
 const BlogDetailPage = lazy(() => import('./pages/BlogDetailPage').then((m) => ({ default: m.BlogDetailPage })));
 const ContactPage = lazy(() => import('./pages/ContactPage').then((m) => ({ default: m.ContactPage })));
 const AuthPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })));
+const VerifyEmailPage = lazy(() => import('./pages/VerifyEmailPage').then((m) => ({ default: m.VerifyEmailPage })));
 const OnboardingPage = lazy(() => import('./pages/OnboardingPage').then((m) => ({ default: m.OnboardingPage })));
 const CommunityFeedPage = lazy(() => import('./pages/CommunityFeedPage').then((m) => ({ default: m.CommunityFeedPage })));
 const PostDetailPage = lazy(() => import('./pages/PostDetailPage').then((m) => ({ default: m.PostDetailPage })));
@@ -96,6 +101,8 @@ function AnimatedRoutes() {
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F6F2] text-[#0D1117] dark:bg-[#0D1117] dark:text-[#F7F6F2] transition-colors duration-200">
       <Navbar />
+      <EmailVerificationBanner />
+      <EmailVerificationModal />
       <ProfileErrorBanner />
       <div className="flex-1">
         <AnimatePresence mode="wait">
@@ -158,6 +165,7 @@ function AnimatedRoutes() {
                     </PublicOnlyAuthRoute>
                   }
                 />
+                <Route path="/verify-email" element={<VerifyEmailPage />} />
 
                 {/* Private Onboarding Route */}
                 <Route

@@ -14,7 +14,15 @@ import {
   UserCheck,
   XCircle,
 } from 'lucide-react';
-import { collection, doc, getDocFromServer, getDocs } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocFromServer,
+  getDocs,
+  setDoc,
+} from 'firebase/firestore';
 import {
   ADMIN_EMAIL,
   auth,
@@ -46,6 +54,13 @@ interface HealthApiResponse {
 interface CheckResult {
   status: 'idle' | 'checking' | 'ok' | 'warn' | 'error';
   summary: string;
+  detail: string;
+}
+
+interface RuleTestItem {
+  label: string;
+  path: string;
+  passed: boolean;
   detail: string;
 }
 
@@ -91,6 +106,148 @@ export function StatusPage() {
     detail: '',
   });
   const [ticketStats, setTicketStats] = useState<{ open: number; inProgress: number; resolved: number } | null>(null);
+  const [ruleTesting, setRuleTesting] = useState(false);
+  const [ruleTestResults, setRuleTestResults] = useState<RuleTestItem[]>([]);
+
+  const runRulesSelfTest = useCallback(async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setRuleTesting(true);
+    const results: RuleTestItem[] = [];
+    const now = new Date().toISOString();
+    const uid = user.uid;
+
+    try {
+      await user.getIdToken(true);
+    } catch {
+      // let individual rules test report if token refresh fails
+    }
+
+    // 1. users/{uid} merge write (signup/onboarding private doc)
+    const userPath = `users/${uid}`;
+    try {
+      await setDoc(doc(db, 'users', uid), { uid, updatedAt: now }, { merge: true });
+      results.push({
+        label: 'Private user doc write (merge)',
+        path: userPath,
+        passed: true,
+        detail: 'set(..., { merge: true }) succeeded without requiring email_verified.',
+      });
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      results.push({
+        label: 'Private user doc write (merge)',
+        path: userPath,
+        passed: false,
+        detail: `${code}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    // 2. usernames/{handle} idempotent create + owner update + delete
+    const testHandle = `selftest_${uid.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12)}`;
+    const unamePath = `usernames/${testHandle}`;
+    try {
+      await setDoc(doc(db, 'usernames', testHandle), {
+        uid,
+        username: testHandle,
+        createdAt: now,
+      });
+      // Idempotent retry update by same owner
+      await setDoc(doc(db, 'usernames', testHandle), {
+        uid,
+        username: testHandle,
+        createdAt: now,
+      });
+      await deleteDoc(doc(db, 'usernames', testHandle));
+      results.push({
+        label: 'Username reservation (create + idempotent retry)',
+        path: unamePath,
+        passed: true,
+        detail: 'Create, idempotent owner update, and cleanup succeeded.',
+      });
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      results.push({
+        label: 'Username reservation (create + idempotent retry)',
+        path: unamePath,
+        passed: false,
+        detail: `${code}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    // 3. profiles/{uid} read/merge check
+    const profilePath = `profiles/${uid}`;
+    try {
+      const profSnap = await getDoc(doc(db, 'profiles', uid));
+      if (profSnap.exists()) {
+        await setDoc(doc(db, 'profiles', uid), { updatedAt: now }, { merge: true });
+        results.push({
+          label: 'Student profile write (merge)',
+          path: profilePath,
+          passed: true,
+          detail: 'Existing profile updatedAt merge succeeded.',
+        });
+      } else {
+        results.push({
+          label: 'Student profile write (read check)',
+          path: profilePath,
+          passed: true,
+          detail: 'Read succeeded (no profile doc yet; ready for onboarding transaction).',
+        });
+      }
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      results.push({
+        label: 'Student profile write (merge)',
+        path: profilePath,
+        passed: false,
+        detail: `${code}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    // 4. verification_requests/{uid} owner read check
+    const verPath = `verification_requests/${uid}`;
+    try {
+      await getDoc(doc(db, 'verification_requests', uid));
+      results.push({
+        label: 'Student verification request read',
+        path: verPath,
+        passed: true,
+        detail: 'Owner read succeeded.',
+      });
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      results.push({
+        label: 'Student verification request read',
+        path: verPath,
+        passed: false,
+        detail: `${code}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    // 5. users/{uid}/media/test_probe write/read/delete check
+    const mediaPath = `users/${uid}/media/test_probe`;
+    try {
+      const mediaProbe = await runFirestoreMediaDiagnosticsTest();
+      results.push({
+        label: 'Profile/cover media subcollection write',
+        path: mediaPath,
+        passed: mediaProbe.ok,
+        detail: mediaProbe.message,
+      });
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      results.push({
+        label: 'Profile/cover media subcollection write',
+        path: mediaPath,
+        passed: false,
+        detail: `${code}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    setRuleTestResults(results);
+    setRuleTesting(false);
+  }, []);
 
   const runDiagnostics = useCallback(async () => {
     setRunning(true);
@@ -461,6 +618,60 @@ export function StatusPage() {
             </div>
           );
         })}
+      </div>
+
+      {/* Signup & Onboarding Firestore Rules Self-Test */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-bold text-base text-slate-950 dark:text-white">
+              Signup &amp; Onboarding Rules Self-Test
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Exercises every Firestore write path used during signup and onboarding for your signed-in UID ({firebaseUser.uid}) on database <code className="font-mono">{firestoreDatabaseId}</code>.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={ruleTesting}
+            onClick={() => void runRulesSelfTest()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#E85D04] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d15203] disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${ruleTesting ? 'animate-spin' : ''}`} />
+            {ruleTesting ? 'Testing rules...' : 'Run rules self-test'}
+          </button>
+        </div>
+
+        {ruleTestResults.length > 0 && (
+          <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
+            {ruleTestResults.map((item) => (
+              <div key={item.path} className="p-3.5 flex items-start justify-between gap-3 text-xs">
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-semibold text-slate-900 dark:text-white">{item.label}</p>
+                  <p className="font-mono text-[11px] text-[#E85D04] break-all">Path: {item.path}</p>
+                  <p className="text-slate-600 dark:text-slate-400 break-words">{item.detail}</p>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 font-mono font-bold text-[11px] shrink-0 ${
+                    item.passed
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {item.passed ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" /> PASS
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="w-3.5 h-3.5" /> FAIL
+                    </>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -14,6 +14,7 @@
         "mutedUids": { "type": "array" },
         "bookmarkedPostIds": { "type": "array" },
         "rsvpEventIds": { "type": "array" },
+        "onboardingDraft": { "type": "object" },
         "onboarded": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

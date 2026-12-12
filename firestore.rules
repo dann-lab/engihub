@@ -47,7 +47,7 @@ service cloud.firestore {
           'blockedUids', 'mutedUids', 'bookmarkedPostIds', 'rsvpEventIds',
           'streakCount', 'lastStudyDate', 'totalQuestionsAnswered', 'totalCorrectAnswers',
           'examDate', 'examTitle', 'preferredTutorStyle', 'siwesProfile',
-          'onboarded', 'createdAt', 'updatedAt'
+          'onboardingDraft', 'onboarded', 'createdAt', 'updatedAt'
         ]) &&
         data.uid == uid &&
         data.email is string && data.email.size() <= 200 &&
@@ -66,7 +66,8 @@ service cloud.firestore {
         (!('examDate' in data) || (data.examDate is string && data.examDate.size() <= 30)) &&
         (!('examTitle' in data) || (data.examTitle is string && data.examTitle.size() <= 100)) &&
         (!('preferredTutorStyle' in data) || data.preferredTutorStyle in ['new', 'exam', 'deep', 'reallife']) &&
-        (!('siwesProfile' in data) || data.siwesProfile is map);
+        (!('siwesProfile' in data) || data.siwesProfile is map) &&
+        (!('onboardingDraft' in data) || data.onboardingDraft is map);
     }
 
     function isValidProfile(data, uid) {
@@ -225,7 +226,7 @@ service cloud.firestore {
         data.message is string && data.message.size() >= 1 && data.message.size() <= 4000;
     }
 
-    // Private User PII & Study / SIWES Settings (Owner-only; never depends on a doc existing at signup)
+    // Private User PII & Study / SIWES Settings (Owner-only; never requires verified email or pre-existing doc)
     match /users/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
@@ -236,13 +237,13 @@ service cloud.firestore {
       allow update: if isValidId(uid) && isValidUserPrivate(incoming(), uid) && (
         (isOwner(uid) &&
           incoming().uid == existing().uid &&
-          incoming().role == existing().role &&
-          incoming().createdAt == existing().createdAt &&
+          (!('role' in existing()) || incoming().role == existing().role) &&
+          (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'blockedUids', 'mutedUids', 'bookmarkedPostIds', 'rsvpEventIds',
+            'email', 'blockedUids', 'mutedUids', 'bookmarkedPostIds', 'rsvpEventIds',
             'streakCount', 'lastStudyDate', 'totalQuestionsAnswered', 'totalCorrectAnswers',
             'examDate', 'examTitle', 'preferredTutorStyle', 'siwesProfile',
-            'onboarded', 'verificationStatus', 'referredBy', 'updatedAt'
+            'onboardingDraft', 'onboarded', 'verificationStatus', 'referredBy', 'updatedAt'
           ]) &&
           (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending'] || incoming().verificationStatus == existing().verificationStatus)
         ) || isAdmin()
@@ -263,7 +264,7 @@ service cloud.firestore {
       }
     }
 
-    // Public Engineering Student Profiles (Zero PII; readable by signed-in users, writable by owner)
+    // Public Engineering Student Profiles (Zero PII; readable by signed-in users, writable by owner; never requires email_verified)
     match /profiles/{uid} {
       allow get: if isValidId(uid) && isSignedIn();
       allow list: if isSignedIn() && resource.data.isNigerianStudent == true;
@@ -282,8 +283,10 @@ service cloud.firestore {
           incoming().starsReceived == existing().starsReceived &&
           incoming().referralsCount == existing().referralsCount &&
           incoming().joinedAt == existing().joinedAt &&
+          (incoming().username == existing().username ||
+            getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == request.auth.uid) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'fullName', 'university', 'universityShort', 'discipline', 'level',
+            'fullName', 'username', 'university', 'universityShort', 'discipline', 'level',
             'bio', 'website', 'avatarUrl', 'bannerUrl', 'followingCount', 'updatedAt'
           ])
         ) ||
@@ -305,25 +308,30 @@ service cloud.firestore {
       allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
     }
 
-    // Unique Username Registry (Public single-doc get, no list, owner-only atomic create if not taken)
+    // Unique Username Registry (Public single-doc get, no list, idempotent owner reservation)
     match /usernames/{username} {
       allow get: if isValidUsername(username);
       allow list: if false;
       allow create: if isValidUsername(username) && isSignedIn() &&
-        !exists(/databases/$(database)/documents/usernames/$(username)) &&
         incoming().keys().hasAll(['uid', 'username', 'createdAt']) &&
         incoming().keys().hasOnly(['uid', 'username', 'createdAt']) &&
         incoming().uid == request.auth.uid &&
         incoming().username == username;
-      allow update: if false;
+      allow update: if isValidUsername(username) && isSignedIn() &&
+        existing().uid == request.auth.uid &&
+        incoming().keys().hasAll(['uid', 'username', 'createdAt']) &&
+        incoming().keys().hasOnly(['uid', 'username', 'createdAt']) &&
+        incoming().uid == request.auth.uid &&
+        incoming().username == username;
       allow delete: if isValidUsername(username) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
     }
 
-    // Community Posts
+    // Community Posts (Requires verified email for creating posts & replies; profile/onboarding never require it)
     match /posts/{postId} {
       allow get: if isValidId(postId) && isSignedIn() && (existing().visibility == 'public' || existing().authorId == request.auth.uid || isAdmin());
       allow list: if isSignedIn() && (resource.data.visibility == 'public' || isAdmin());
       allow create: if isValidId(postId) && isSignedIn() &&
+        request.auth.token.email_verified == true &&
         isValidPost(incoming()) &&
         incoming().authorId == request.auth.uid &&
         incoming().starsCount == 0 &&
@@ -352,6 +360,7 @@ service cloud.firestore {
         allow get: if isValidId(postId) && isValidId(replyId) && isSignedIn();
         allow list: if isValidId(postId) && isSignedIn() && resource.data.postId == postId;
         allow create: if isValidId(postId) && isValidId(replyId) && isSignedIn() &&
+          request.auth.token.email_verified == true &&
           isValidReply(incoming(), postId) &&
           exists(/databases/$(database)/documents/posts/$(postId));
         allow update: if false;
@@ -470,7 +479,16 @@ service cloud.firestore {
         incoming().uid == request.auth.uid &&
         incoming().method in ['school_email', 'student_id'] &&
         incoming().status == 'pending';
-      allow update, delete: if isValidId(reqId) && isAdmin();
+      allow update: if isValidId(reqId) && (
+        isAdmin() ||
+        (isOwner(reqId) &&
+          incoming().keys().hasAll(['uid', 'fullName', 'username', 'university', 'method', 'status', 'createdAt']) &&
+          incoming().keys().hasOnly(['uid', 'fullName', 'username', 'university', 'method', 'schoolEmail', 'idPhotoUrl', 'status', 'createdAt']) &&
+          incoming().uid == request.auth.uid &&
+          incoming().method in ['school_email', 'student_id'] &&
+          incoming().status == 'pending')
+      );
+      allow delete: if isValidId(reqId) && isAdmin();
     }
 
     // QR Invite Referrals

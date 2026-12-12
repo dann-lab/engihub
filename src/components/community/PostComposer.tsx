@@ -28,7 +28,7 @@ export function PostComposer({
   quotePost,
   onPosted,
 }: PostComposerProps) {
-  const { firebaseUser, profile } = useAuth();
+  const { firebaseUser, profile, requireVerifiedEmail } = useAuth();
   const { toast } = useToast();
   const [content, setContent] = useState('');
   const [files, setFiles] = useState<File[]>([]);
@@ -58,6 +58,7 @@ export function PostComposer({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!requireVerifiedEmail('publish posts')) return;
     const trimmed = content.trim();
     if (!trimmed) return;
     if (trimmed.length > 500) {
