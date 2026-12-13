@@ -11,11 +11,14 @@ export type ApiEndpoint =
   | 'logbook-help'
   | 'help-notify';
 
-const MAX_CLIENT_PAYLOAD_BYTES = 4.6 * 1024 * 1024; // Well under Netlify's 6 MB cap
+const MAX_CLIENT_PAYLOAD_BYTES = 4.2 * 1024 * 1024; // Comfortably below Vercel's 4.5 MB & Netlify's 6 MB caps
 
-function buildUrl(endpoint: ApiEndpoint): string {
+function buildUrl(endpoint: ApiEndpoint, queryParams?: Record<string, string>): string {
   const clean = endpoint.replace(/^\/+/, '');
-  return `/api/${clean}`;
+  const base = `/api/${clean}`;
+  if (!queryParams || Object.keys(queryParams).length === 0) return base;
+  const search = new URLSearchParams(queryParams).toString();
+  return search ? `${base}?${search}` : base;
 }
 
 async function getAuthHeaders(includeJson = true): Promise<Record<string, string>> {
@@ -84,38 +87,47 @@ async function parseErrorResponse(res: Response, endpoint: string): Promise<stri
 
   if (contentType.includes('application/json') && rawBody) {
     try {
-      const parsed = JSON.parse(rawBody);
+      const parsed = JSON.parse(rawBody) as { error?: string };
       if (parsed?.error) {
-        return String(parsed.error);
+        return import.meta.env.DEV
+          ? `${String(parsed.error)} [HTTP ${res.status}]`
+          : String(parsed.error);
       }
     } catch {
       // fall through
     }
   }
 
+  const bodyPreview = rawBody.replace(/\s+/g, ' ').trim().slice(0, 220);
+
+  if (import.meta.env.DEV) {
+    return `[HTTP ${res.status}] ${endpoint}: ${bodyPreview || 'Empty error response'}`;
+  }
+
   if (contentType.includes('text/html')) {
-    return 'The AI service endpoint could not be reached. Please refresh or try again in a moment.';
+    return `The AI service endpoint (${endpoint}) returned HTML instead of JSON (HTTP ${res.status}). Check Vercel/Netlify API routing.`;
   }
   if (res.status === 401) {
     return 'Please sign in to your account to use AI study features.';
   }
   if (res.status === 413) {
-    return 'That file is too large to process in one piece. Try a smaller file or paste text in sections.';
+    return 'That file is too large to process in one piece (4.5 MB Vercel cap). Try a smaller file or paste text in sections.';
   }
   if (res.status === 429) {
-    return 'The AI is busy right now or your study limit was reached. Try again in a moment.';
+    return 'The AI is busy right now or your daily study limit was reached. Try again in a moment.';
   }
   if (res.status >= 500) {
     return 'The AI is busy, try again in a moment.';
   }
-  return `Request failed (${res.status}). Please try again.`;
+  return `Request failed (${res.status})${bodyPreview ? `: ${bodyPreview}` : '. Please try again.'}`;
 }
 
 export async function apiGet<T = unknown>(
   endpoint: ApiEndpoint,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  queryParams?: Record<string, string>
 ): Promise<T> {
-  const url = buildUrl(endpoint);
+  const url = buildUrl(endpoint, queryParams);
   const headers = await getAuthHeaders(false);
   const res = await fetch(url, { method: 'GET', headers, signal });
 
@@ -136,7 +148,7 @@ export async function apiPost<T = unknown>(
   const bodyStr = JSON.stringify(payload);
   if (new Blob([bodyStr]).size > MAX_CLIENT_PAYLOAD_BYTES) {
     throw new Error(
-      'That upload is too large for a single request. Split the file into smaller parts or paste text.'
+      'That upload is too large for a single request (max ~4.2 MB). Split the file into smaller parts or paste text.'
     );
   }
 
@@ -157,7 +169,6 @@ export async function apiPost<T = unknown>(
 
       if (!res.ok) {
         const msg = await parseErrorResponse(res, endpoint);
-        // Do not retry daily quota messages or 4xx client errors (except transient 429)
         const isQuotaMsg = /daily limit|hourly.*limit/i.test(msg);
         if (attempt < maxRetries && shouldRetryStatus(res.status) && !isQuotaMsg) {
           await sleepWithBackoff(attempt, signal);
@@ -175,7 +186,6 @@ export async function apiPost<T = unknown>(
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') throw err;
       lastError = err instanceof Error ? err : new Error('The AI is busy, try again in a moment.');
-      // Retry network failures once
       if (attempt < maxRetries && /Failed to fetch|NetworkError|load failed/i.test(lastError.message)) {
         await sleepWithBackoff(attempt, signal);
         continue;
@@ -195,7 +205,7 @@ export async function apiStream(
 ): Promise<string> {
   const bodyStr = JSON.stringify(payload);
   if (new Blob([bodyStr]).size > MAX_CLIENT_PAYLOAD_BYTES) {
-    throw new Error('Message payload is too large. Shorten the message and try again.');
+    throw new Error('Message payload is too large (max ~4.2 MB). Shorten the message and try again.');
   }
 
   const url = buildUrl(endpoint);
@@ -234,7 +244,7 @@ export async function apiStream(
   }
 
   if (contentType.includes('application/json')) {
-    const data = await res.json();
+    const data = (await res.json()) as { error?: string; text?: string; content?: string; result?: string };
     if (data?.error) throw new Error(String(data.error));
     const text = String(data?.text || data?.content || data?.result || '');
     if (text) onChunk(text);
@@ -267,7 +277,7 @@ export async function apiStream(
         const dataStr = line.slice(5).trim();
         if (!dataStr || dataStr === '[DONE]') continue;
         try {
-          const parsed = JSON.parse(dataStr);
+          const parsed = JSON.parse(dataStr) as { error?: string; chunk?: string; text?: string };
           if (parsed.error) {
             console.error(`[api] ${endpoint} SSE error:`, parsed.error);
             throw new Error(String(parsed.error));

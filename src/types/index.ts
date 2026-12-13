@@ -186,6 +186,9 @@ export interface Conversation {
   >;
   lastMessage?: string;
   lastSenderUid?: string;
+  unreadCounts?: Record<string, number>;
+  lastReadAt?: Record<string, string>;
+  typing?: Record<string, string>;
   updatedAt: string;
 }
 
@@ -193,7 +196,10 @@ export interface DirectMessage {
   id: string;
   senderUid: string;
   text: string;
+  imageUrl?: string;
   createdAt: string;
+  status?: 'sending' | 'sent' | 'failed';
+  errorDetail?: string;
 }
 
 export interface CommunityRoom {

@@ -1,13 +1,10 @@
-import {
-  authenticateAndRateLimit,
-  createPostHandler,
-  fence,
-  generateStreamWithFallback,
-  getAiClient,
-} from './_shared/aiCore.mjs';
+import { generateStreamWithFallback, getAiClient } from './ai';
+import { fence } from './http';
+import { authenticateAndRateLimit } from './quota';
+import { CoreResponse, ParsedApiRequest } from './types';
 
-function buildTutorSystem(context) {
-  const modeMap = {
+function buildTutorSystem(context: Record<string, unknown>): string {
+  const modeMap: Record<string, string> = {
     new: 'MODE: "Explain like I am new". Start from zero, define every symbol and term before using it, use small baby steps, and check intuition before formulas.',
     exam: 'MODE: "Exam mode". Be concise and high-yield: state governing formulas, key definitions, SI units, common Nigerian university exam traps, and compact worked steps.',
     deep: 'MODE: "Deep dive". Provide rigorous derivations from first principles, boundary assumptions, physical meaning of every term, and edge cases.',
@@ -15,12 +12,13 @@ function buildTutorSystem(context) {
       'MODE: "Real-life Nigerian example". Anchor every explanation in real Nigerian engineering contexts such as NEPA/national grid voltage drops, diesel generators, rooftop solar inverters, Lagos coastal road drainage, Port Harcourt refineries, or telecom base stations.',
   };
 
+  const modeKey = String(context?.mode || 'new');
   return `You are Engi, the engineering study tutor inside NIGINE for Nigerian university and polytechnic students.
 Student context:
 - Department: ${String(context?.department || 'General Engineering').slice(0, 80)}
 - Level: ${String(context?.level || '200L').slice(0, 20)}
 - Institution: ${String(context?.university || 'Nigerian University').slice(0, 120)}
-${modeMap[context?.mode] || modeMap.new}
+${modeMap[modeKey] || modeMap.new}
 
 Strict rules:
 1. Format ALL mathematical formulas using KaTeX delimiters: $inline$ and $$block$$.
@@ -31,30 +29,53 @@ Strict rules:
 6. Tone: direct, warm, practical Nigerian engineering mentor. Avoid generic fluff.`;
 }
 
-export async function executeTutor(body, authHeader) {
-  const gate = authenticateAndRateLimit(authHeader);
-  if (!gate.ok) return gate;
-
-  const { message, history = [], context = {}, quickAction = '' } = body || {};
-  if (!message || typeof message !== 'string' || !message.trim()) {
-    return { status: 400, json: { error: 'Ask Engi a question or enter an engineering topic.' } };
+export async function handleTutor(req: ParsedApiRequest): Promise<CoreResponse> {
+  const gate = await authenticateAndRateLimit(req.authHeader, 'tutor');
+  if (!gate.ok) {
+    return { status: gate.status || 401, json: gate.json };
   }
 
+  const body = req.body || {};
+  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  if (!message) {
+    return { status: 400, json: { error: 'Ask Engi a question or enter an engineering topic.' } };
+  }
+  if (message.length > 16000) {
+    return { status: 400, json: { error: 'Question is too long (max 16,000 characters).' } };
+  }
+
+  const history = Array.isArray(body.history) ? body.history : [];
+  const context =
+    body.context && typeof body.context === 'object' && !Array.isArray(body.context)
+      ? (body.context as Record<string, unknown>)
+      : {};
+  const quickAction = typeof body.quickAction === 'string' ? body.quickAction.trim() : '';
+
   const ai = getAiClient();
-  const transcript = (Array.isArray(history) ? history.slice(-8) : [])
-    .map((m) => `${m.role === 'assistant' ? 'Engi' : 'Student'}: ${String(m.content || '').slice(0, 1500)}`)
+  const transcript = history
+    .slice(-8)
+    .map((item) => {
+      const m = (item || {}) as Record<string, unknown>;
+      return `${m.role === 'assistant' ? 'Engi' : 'Student'}: ${String(m.content || '').slice(0, 1500)}`;
+    })
     .join('\n\n');
 
   const prompt = `${transcript ? `Previous conversation:\n${transcript}\n\n` : ''}${
-    quickAction ? `Follow-up instruction: ${String(quickAction).slice(0, 120)}\n` : ''
+    quickAction ? `Follow-up instruction: ${quickAction.slice(0, 120)}\n` : ''
   }${fence(message, 'STUDENT QUESTION')}`;
 
-  const stream = await generateStreamWithFallback(ai, {
-    contents: prompt,
-    config: { systemInstruction: buildTutorSystem(context) },
-  });
+  const stream = await generateStreamWithFallback(
+    ai,
+    {
+      contents: prompt,
+      config: { systemInstruction: buildTutorSystem(context) },
+    },
+    { preferPro: true }
+  );
 
-  return { status: 200, stream, remainingDaily: gate.remainingDaily };
+  return {
+    status: 200,
+    stream,
+    json: { remainingDaily: gate.remainingDaily },
+  };
 }
-
-export default createPostHandler(executeTutor);

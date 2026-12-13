@@ -23,6 +23,7 @@ import { formatRelativeTime } from '../../lib/moderation';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { db } from '../../lib/firebase';
+import { useLiveAuthorProfile } from '../../lib/authorProfileCache';
 
 interface PostCardProps {
   post: CommunityPost;
@@ -51,6 +52,26 @@ export function PostCard({
 
   const isBookmarked = userPrivate?.bookmarkedPostIds?.includes(post.id) ?? false;
   const isOwner = firebaseUser?.uid === post.authorId;
+  const liveAuthor = useLiveAuthorProfile(post.authorId, Boolean(post.isSeed) || isOwner);
+
+  const displayName = (isOwner && profile ? profile.fullName : liveAuthor?.fullName) || post.authorName;
+  const displayUsername = (isOwner && profile ? profile.username : liveAuthor?.username) || post.authorUsername;
+  const displayAvatar =
+    isOwner && profile
+      ? profile.avatarUrl ?? post.authorAvatar
+      : liveAuthor
+        ? liveAuthor.avatarUrl || post.authorAvatar
+        : post.authorAvatar;
+  const displayUniversity =
+    (isOwner && profile ? (profile.universityShort || profile.university) : liveAuthor?.universityShort) ||
+    post.authorUniversity;
+  const displayVerified = Boolean(
+    isOwner && profile
+      ? profile.verifiedStudent || post.authorVerified
+      : liveAuthor
+        ? liveAuthor.verifiedStudent || post.authorVerified
+        : post.authorVerified
+  );
 
   const handleStar = async () => {
     if (!firebaseUser || !profile) {
@@ -225,8 +246,8 @@ export function PostCard({
   return (
     <article className="border-b border-slate-200 dark:border-slate-800/80 p-4 sm:p-5 hover:bg-slate-50/70 dark:hover:bg-[#131922]/70 transition-colors">
       <div className="flex gap-3">
-        <Link to={`/u/${post.authorUsername}`} className="shrink-0">
-          <Avatar src={post.authorAvatar} name={post.authorName} size="md" />
+        <Link to={`/u/${displayUsername}`} className="shrink-0">
+          <Avatar src={displayAvatar} name={displayName} size="md" />
         </Link>
 
         <div className="flex-1 min-w-0 space-y-2.5">
@@ -234,19 +255,19 @@ export function PostCard({
           <div className="flex items-start justify-between gap-2">
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm leading-tight">
               <Link
-                to={`/u/${post.authorUsername}`}
+                to={`/u/${displayUsername}`}
                 className="font-display font-bold text-slate-950 dark:text-white hover:underline inline-flex items-center gap-1"
               >
-                {post.authorName}
-                {post.authorVerified && (
+                {displayName}
+                {displayVerified && (
                   <BadgeCheck className="w-4 h-4 text-emerald-500 shrink-0" aria-label="Verified student" />
                 )}
               </Link>
-              <span className="font-mono text-xs text-slate-500">@{post.authorUsername}</span>
-              {post.authorUniversity && (
+              <span className="font-mono text-xs text-slate-500">@{displayUsername}</span>
+              {displayUniversity && (
                 <>
                   <span className="text-slate-400">·</span>
-                  <span className="font-mono text-xs text-slate-500">{post.authorUniversity}</span>
+                  <span className="font-mono text-xs text-slate-500">{displayUniversity}</span>
                 </>
               )}
               <span className="text-slate-400">·</span>
@@ -272,9 +293,9 @@ export function PostCard({
                         setMenuOpen(false);
                         onQuoteClick({
                           id: post.id,
-                          authorName: post.authorName,
-                          authorUsername: post.authorUsername,
-                          authorUniversity: post.authorUniversity,
+                          authorName: displayName,
+                          authorUsername: displayUsername,
+                          authorUniversity: displayUniversity,
                           content: post.content,
                         });
                       }}

@@ -83,10 +83,6 @@ export function VerifyEmailPage() {
   const handleResend = async () => {
     if (sending || cooldown > 0) return;
     setErrorMsg('');
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setErrorMsg('You appear to be offline. Check your internet and try again.');
-      return;
-    }
     setSending(true);
     try {
       await resendVerificationEmail();
@@ -102,10 +98,6 @@ export function VerifyEmailPage() {
 
   const handleCheckNow = async () => {
     setErrorMsg('');
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setErrorMsg('You appear to be offline. Check your internet and try again.');
-      return;
-    }
     setChecking(true);
     try {
       const ok = await refreshVerificationStatus();

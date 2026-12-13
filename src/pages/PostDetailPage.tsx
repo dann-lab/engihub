@@ -11,6 +11,49 @@ import { Avatar } from '../components/ui/Avatar';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { containsProfanity, formatRelativeTime } from '../lib/moderation';
+import { useLiveAuthorProfile } from '../lib/authorProfileCache';
+
+function ReplyItem({ reply, isOwn }: { reply: PostReply; isOwn: boolean }) {
+  const { profile } = useAuth();
+  const liveAuthor = useLiveAuthorProfile(reply.authorId, isOwn);
+  const name = (isOwn && profile ? profile.fullName : liveAuthor?.fullName) || reply.authorName;
+  const username = (isOwn && profile ? profile.username : liveAuthor?.username) || reply.authorUsername;
+  const avatar =
+    isOwn && profile
+      ? profile.avatarUrl ?? reply.authorAvatar
+      : liveAuthor
+        ? liveAuthor.avatarUrl || reply.authorAvatar
+        : reply.authorAvatar;
+  const verified = Boolean(
+    isOwn && profile
+      ? profile.verifiedStudent || reply.authorVerified
+      : liveAuthor
+        ? liveAuthor.verifiedStudent || reply.authorVerified
+        : reply.authorVerified
+  );
+
+  return (
+    <div className="p-4 flex gap-3">
+      <Link to={`/u/${username}`}>
+        <Avatar src={avatar} name={name} size="sm" />
+      </Link>
+      <div className="flex-1 min-w-0 space-y-1">
+        <div className="flex items-center gap-1.5 text-xs">
+          <Link to={`/u/${username}`} className="font-bold text-slate-950 dark:text-white inline-flex items-center gap-1">
+            {name}
+            {verified && <BadgeCheck className="w-3.5 h-3.5 text-emerald-500" />}
+          </Link>
+          <span className="font-mono text-slate-500">@{username}</span>
+          <span className="text-slate-400">·</span>
+          <span className="text-slate-500">{formatRelativeTime(reply.createdAt)}</span>
+        </div>
+        <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+          {reply.content}
+        </p>
+      </div>
+    </div>
+  );
+}
 
 export function PostDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -174,25 +217,11 @@ export function PostDetailPage() {
               </p>
             ) : (
               replies.map((r) => (
-                <div key={r.id} className="p-4 flex gap-3">
-                  <Link to={`/u/${r.authorUsername}`}>
-                    <Avatar src={r.authorAvatar} name={r.authorName} size="sm" />
-                  </Link>
-                  <div className="flex-1 min-w-0 space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <Link to={`/u/${r.authorUsername}`} className="font-bold text-slate-950 dark:text-white inline-flex items-center gap-1">
-                        {r.authorName}
-                        {r.authorVerified && <BadgeCheck className="w-3.5 h-3.5 text-emerald-500" />}
-                      </Link>
-                      <span className="font-mono text-slate-500">@{r.authorUsername}</span>
-                      <span className="text-slate-400">·</span>
-                      <span className="text-slate-500">{formatRelativeTime(r.createdAt)}</span>
-                    </div>
-                    <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
-                      {r.content}
-                    </p>
-                  </div>
-                </div>
+                <ReplyItem
+                  key={r.id}
+                  reply={r}
+                  isOwn={Boolean(firebaseUser?.uid && firebaseUser.uid === r.authorId)}
+                />
               ))
             )}
           </div>

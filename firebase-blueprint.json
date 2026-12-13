@@ -148,24 +148,28 @@
     },
     "Conversation": {
       "title": "Conversation",
-      "description": "Direct message thread between two mutual followers.",
+      "description": "Direct message thread between two mutual followers or self saved-messages thread.",
       "type": "object",
       "properties": {
         "participants": { "type": "array" },
         "participantProfiles": { "type": "object" },
         "lastMessage": { "type": "string", "maxLength": 300 },
         "lastSenderUid": { "type": "string" },
+        "unreadCounts": { "type": "object" },
+        "lastReadAt": { "type": "object" },
+        "typing": { "type": "object" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["participants", "updatedAt"]
     },
     "DirectMessage": {
       "title": "DirectMessage",
-      "description": "Message within a direct message conversation.",
+      "description": "Message within a direct message conversation or saved-messages self chat.",
       "type": "object",
       "properties": {
         "senderUid": { "type": "string" },
         "text": { "type": "string", "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 220000 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["senderUid", "text", "createdAt"]
@@ -323,6 +327,19 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ticketId", "authorUid", "authorName", "authorRole", "message", "createdAt"]
+    },
+    "AiUsageCounter": {
+      "title": "AiUsageCounter",
+      "description": "Per-user UTC daily AI request counter enforced server-side and in Firestore rules.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "date": { "type": "string" },
+        "count": { "type": "number" },
+        "lastAction": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "date", "count", "updatedAt"]
     }
   },
   "firestore": {
@@ -355,6 +372,7 @@
     "/siwesPlacements/{placementId}": { "schema": { "type": "object" }, "description": "Curated and admin-approved Nigerian SIWES placements." },
     "/siwesReviews/{reviewId}": { "schema": { "type": "object" }, "description": "Student SIWES reviews and ratings." },
     "/siwesApplications/{appId}": { "schema": { "type": "object" }, "description": "Private student SIWES application tracker." },
-    "/logbookEntries/{entryId}": { "schema": { "type": "object" }, "description": "Private student SIWES daily/weekly logbook entries." }
+    "/logbookEntries/{entryId}": { "schema": { "type": "object" }, "description": "Private student SIWES daily/weekly logbook entries." },
+    "/aiUsage/{usageId}": { "schema": { "$ref": "#/entities/AiUsageCounter" }, "description": "Per-user UTC daily AI request counters." }
   }
 }

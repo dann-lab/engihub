@@ -33,10 +33,6 @@ export function EmailVerificationBanner() {
 
   const handleResend = async () => {
     if (sending || cooldown > 0) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      toast('You appear to be offline. Check your internet and try again.', 'error');
-      return;
-    }
     setSending(true);
     try {
       await resendVerificationEmail();
@@ -129,10 +125,6 @@ export function EmailVerificationModal() {
   const handleResend = async () => {
     if (sending || cooldown > 0) return;
     setStatusError('');
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setStatusError('You appear to be offline. Check your internet and try again.');
-      return;
-    }
     setSending(true);
     try {
       await resendVerificationEmail();
@@ -148,10 +140,6 @@ export function EmailVerificationModal() {
 
   const handleCheckVerified = async () => {
     setStatusError('');
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setStatusError('You appear to be offline. Check your internet and try again.');
-      return;
-    }
     setChecking(true);
     try {
       const ok = await refreshVerificationStatus();

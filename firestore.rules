@@ -116,6 +116,7 @@ service cloud.firestore {
         data.authorId is string && isValidId(data.authorId) &&
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80 &&
         isValidUsername(data.authorUsername) &&
+        (!('authorAvatar' in data) || (data.authorAvatar is string && data.authorAvatar.size() <= 1000)) &&
         data.content is string && data.content.size() >= 1 && data.content.size() <= 500 &&
         (!('images' in data) || (data.images is list && data.images.size() <= 4)) &&
         (!('hashtags' in data) || (data.hashtags is list && data.hashtags.size() <= 10)) &&
@@ -224,6 +225,34 @@ service cloud.firestore {
         data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
         data.authorRole in ['student', 'admin'] &&
         data.message is string && data.message.size() >= 1 && data.message.size() <= 4000;
+    }
+
+    function isValidConversation(data) {
+      return data.keys().hasAll(['participants', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'participants', 'participantProfiles', 'lastMessage', 'lastSenderUid',
+          'unreadCounts', 'lastReadAt', 'typing', 'updatedAt'
+        ]) &&
+        data.participants is list &&
+        data.participants.size() == 2 &&
+        data.participants[0] is string && isValidId(data.participants[0]) &&
+        data.participants[1] is string && isValidId(data.participants[1]) &&
+        (!('participantProfiles' in data) || data.participantProfiles is map) &&
+        (!('lastMessage' in data) || (data.lastMessage is string && data.lastMessage.size() <= 300)) &&
+        (!('lastSenderUid' in data) || (data.lastSenderUid is string && data.lastSenderUid.size() <= 128)) &&
+        (!('unreadCounts' in data) || data.unreadCounts is map) &&
+        (!('lastReadAt' in data) || data.lastReadAt is map) &&
+        (!('typing' in data) || data.typing is map) &&
+        data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidDirectMessage(data) {
+      return data.keys().hasAll(['senderUid', 'text', 'createdAt']) &&
+        data.keys().hasOnly(['senderUid', 'text', 'imageUrl', 'createdAt']) &&
+        data.senderUid is string && data.senderUid == request.auth.uid &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 220000)) &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 64;
     }
 
     // Private User PII & Study / SIWES Settings (Owner-only; never requires verified email or pre-existing doc)
@@ -347,7 +376,12 @@ service cloud.firestore {
         (existing().authorId == request.auth.uid &&
           incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['content', 'hashtags', 'mentions', 'updatedAt'])) ||
+          (!('authorVerified' in existing()) ? (!('authorVerified' in incoming()) || incoming().authorVerified == false) : incoming().authorVerified == existing().authorVerified) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'content', 'hashtags', 'mentions',
+            'authorName', 'authorAvatar', 'authorUniversity', 'authorDiscipline',
+            'updatedAt'
+          ])) ||
         (incoming().authorId == existing().authorId &&
           incoming().createdAt == existing().createdAt &&
           incoming().diff(existing()).affectedKeys().hasOnly(['starsCount', 'repliesCount', 'repostsCount', 'updatedAt']) &&
@@ -414,32 +448,37 @@ service cloud.firestore {
       allow delete: if isValidId(notifId) && isSignedIn() && (existing().recipientUid == request.auth.uid || isAdmin());
     }
 
-    // Direct Message Conversations
+    // Direct Message Conversations (supports 1:1 mutual chats + {uid}_{uid} Saved Messages self-chat)
     match /conversations/{convId} {
-      allow get: if isValidId(convId) && isSignedIn() && request.auth.uid in existing().participants;
+      allow get: if isValidId(convId) && isSignedIn() && (
+        resource == null || request.auth.uid in existing().participants
+      );
       allow list: if isSignedIn() && request.auth.uid in resource.data.participants;
       allow create: if isValidId(convId) && isSignedIn() &&
-        incoming().keys().hasAll(['participants', 'updatedAt']) &&
-        incoming().keys().hasOnly(['participants', 'participantProfiles', 'lastMessage', 'lastSenderUid', 'updatedAt']) &&
-        incoming().participants is list &&
-        incoming().participants.size() == 2 &&
+        isValidConversation(incoming()) &&
         request.auth.uid in incoming().participants;
       allow update: if isValidId(convId) && isSignedIn() &&
+        isValidConversation(incoming()) &&
         request.auth.uid in existing().participants &&
         incoming().participants == existing().participants &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['lastMessage', 'lastSenderUid', 'participantProfiles', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'lastMessage', 'lastSenderUid', 'participantProfiles',
+          'unreadCounts', 'lastReadAt', 'typing', 'updatedAt'
+        ]);
       allow delete: if false;
 
       match /messages/{msgId} {
-        allow get, list: if isValidId(convId) && isSignedIn() &&
+        allow get: if isValidId(convId) && isValidId(msgId) && isSignedIn() &&
+          request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants;
+        allow list: if isValidId(convId) && isSignedIn() &&
           request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants;
         allow create: if isValidId(convId) && isValidId(msgId) && isSignedIn() &&
           request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants &&
-          incoming().keys().hasAll(['senderUid', 'text', 'createdAt']) &&
-          incoming().keys().hasOnly(['senderUid', 'text', 'createdAt']) &&
-          incoming().senderUid == request.auth.uid &&
-          incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 1000;
-        allow update, delete: if false;
+          isValidDirectMessage(incoming());
+        allow update: if false;
+        allow delete: if isValidId(convId) && isValidId(msgId) && isSignedIn() &&
+          convId == request.auth.uid + '_' + request.auth.uid &&
+          existing().senderUid == request.auth.uid;
       }
     }
 
@@ -693,6 +732,38 @@ service cloud.firestore {
         existing().uid == request.auth.uid &&
         incoming().uid == existing().uid;
       allow delete: if isValidId(entryId) && isSignedIn() && existing().uid == request.auth.uid;
+    }
+
+    // Per-User Daily AI Usage Counters (server core checks/increments via user's Firebase Bearer token)
+    match /aiUsage/{usageId} {
+      allow get: if isValidId(usageId) && isSignedIn() && (
+        usageId.matches('^' + request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}$') ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(usageId) && isSignedIn() &&
+        usageId == request.auth.uid + '_' + incoming().date &&
+        incoming().keys().hasAll(['uid', 'date', 'count', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'date', 'count', 'lastAction', 'updatedAt']) &&
+        incoming().uid == request.auth.uid &&
+        incoming().date is string && incoming().date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        incoming().count is int && incoming().count >= 1 && incoming().count <= 5 &&
+        (!('lastAction' in incoming()) || (incoming().lastAction is string && incoming().lastAction.size() <= 40)) &&
+        incoming().updatedAt is string && incoming().updatedAt.size() <= 64;
+      allow update: if isValidId(usageId) && isSignedIn() &&
+        usageId == request.auth.uid + '_' + existing().date &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == existing().uid &&
+        incoming().date == existing().date &&
+        incoming().keys().hasAll(['uid', 'date', 'count', 'updatedAt']) &&
+        incoming().keys().hasOnly(['uid', 'date', 'count', 'lastAction', 'updatedAt']) &&
+        incoming().count is int &&
+        incoming().count >= existing().count &&
+        incoming().count <= existing().count + 1 &&
+        incoming().count <= 500 &&
+        (!('lastAction' in incoming()) || (incoming().lastAction is string && incoming().lastAction.size() <= 40)) &&
+        incoming().updatedAt is string && incoming().updatedAt.size() <= 64;
+      allow delete: if isAdmin();
     }
   }
 }

@@ -8,6 +8,7 @@ import {
   Image as ImageIcon,
   KeyRound,
   LifeBuoy,
+  MessageSquare,
   RefreshCw,
   Server,
   Shield,
@@ -21,7 +22,10 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
+  limit,
+  query,
   setDoc,
+  updateDoc,
 } from 'firebase/firestore';
 import {
   ADMIN_EMAIL,
@@ -47,6 +51,22 @@ interface HealthApiResponse {
   aiKeyPresent: boolean;
   runtime: string;
   nodeVersion: string;
+  dailyLimit?: number;
+  models?: {
+    pro: string;
+    fast: string;
+    tts: string;
+    stt: string;
+    fallback: string;
+  };
+  testGeneration?: {
+    attempted: boolean;
+    ok: boolean;
+    modelUsed: string;
+    latencyMs: number;
+    snippet: string;
+    error?: string;
+  };
   endpoints?: string[];
   timestamp: string;
 }
@@ -108,6 +128,9 @@ export function StatusPage() {
   const [ticketStats, setTicketStats] = useState<{ open: number; inProgress: number; resolved: number } | null>(null);
   const [ruleTesting, setRuleTesting] = useState(false);
   const [ruleTestResults, setRuleTestResults] = useState<RuleTestItem[]>([]);
+  const [msgRuleTesting, setMsgRuleTesting] = useState(false);
+  const [msgRuleTestResults, setMsgRuleTestResults] = useState<RuleTestItem[]>([]);
+  const [healthSnapshot, setHealthSnapshot] = useState<HealthApiResponse | null>(null);
 
   const runRulesSelfTest = useCallback(async () => {
     const user = auth.currentUser;
@@ -249,29 +272,241 @@ export function StatusPage() {
     setRuleTesting(false);
   }, []);
 
+  const runMessagesSelfTest = useCallback(async () => {
+    const user = auth.currentUser;
+    if (!user) return;
+    setMsgRuleTesting(true);
+    const results: RuleTestItem[] = [];
+    const now = new Date().toISOString();
+    const uid = user.uid;
+    const probeTs = Date.now();
+    const selfConvId = `${uid}_${uid}`;
+    const testMsgId = `selftest_${probeTs}`;
+
+    try {
+      await user.getIdToken(true);
+    } catch {
+      // let individual rules test report if token refresh fails
+    }
+
+    // 1. Non-existent conversation probe (resource == null allow get check)
+    const probeConvPath = `conversations/${uid}_probe_${probeTs}`;
+    try {
+      const probeSnap = await getDoc(doc(db, 'conversations', `${uid}_probe_${probeTs}`));
+      results.push({
+        label: 'Non-existent conversation probe (get)',
+        path: probeConvPath,
+        passed: !probeSnap.exists(),
+        detail: 'getDoc on an uncreated conversation succeeded cleanly (no permission-denied on resource == null).',
+      });
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      results.push({
+        label: 'Non-existent conversation probe (get)',
+        path: probeConvPath,
+        passed: false,
+        detail: `${code}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    // 2. Self-chat conversation create / merge write
+    const selfConvPath = `conversations/${selfConvId}`;
+    let existingLastMessage = '';
+    let existingLastSender = uid;
+    try {
+      const existingSnap = await getDoc(doc(db, 'conversations', selfConvId));
+      if (existingSnap.exists()) {
+        const d = existingSnap.data();
+        existingLastMessage = typeof d.lastMessage === 'string' ? d.lastMessage : '';
+        existingLastSender = typeof d.lastSenderUid === 'string' ? d.lastSenderUid : uid;
+      }
+      await setDoc(
+        doc(db, 'conversations', selfConvId),
+        {
+          participants: [uid, uid],
+          participantProfiles: {
+            [uid]: {
+              fullName: user.displayName || 'Admin',
+              username: 'admin',
+              avatarUrl: '',
+              universityShort: 'NIGINE',
+            },
+          },
+          lastMessage: existingLastMessage,
+          lastSenderUid: existingLastSender,
+          unreadCounts: { [uid]: 0 },
+          lastReadAt: { [uid]: now },
+          typing: { [uid]: 0 },
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      results.push({
+        label: 'Self-chat conversation create / merge',
+        path: selfConvPath,
+        passed: true,
+        detail: 'setDoc({ participants: [uid, uid], ... }, { merge: true }) succeeded.',
+      });
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      results.push({
+        label: 'Self-chat conversation create / merge',
+        path: selfConvPath,
+        passed: false,
+        detail: `${code}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    // 3. Direct message create in self-chat
+    const msgPath = `conversations/${selfConvId}/messages/${testMsgId}`;
+    let msgCreated = false;
+    try {
+      await setDoc(doc(db, 'conversations', selfConvId, 'messages', testMsgId), {
+        senderUid: uid,
+        text: 'Diagnostics self-test saved note',
+        createdAt: now,
+      });
+      msgCreated = true;
+      results.push({
+        label: 'Direct message create',
+        path: msgPath,
+        passed: true,
+        detail: 'Message write under conversations/{uid}_{uid}/messages/{msgId} succeeded.',
+      });
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      results.push({
+        label: 'Direct message create',
+        path: msgPath,
+        passed: false,
+        detail: `${code}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    // 4. Conversation metadata update (unreadCounts, lastReadAt, typing, updatedAt)
+    try {
+      await updateDoc(doc(db, 'conversations', selfConvId), {
+        [`unreadCounts.${uid}`]: 0,
+        [`lastReadAt.${uid}`]: now,
+        [`typing.${uid}`]: 0,
+        updatedAt: now,
+      });
+      results.push({
+        label: 'Conversation metadata update (read/typing)',
+        path: selfConvPath,
+        passed: true,
+        detail: 'updateDoc for unreadCounts, lastReadAt, typing, and updatedAt succeeded.',
+      });
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      results.push({
+        label: 'Conversation metadata update (read/typing)',
+        path: selfConvPath,
+        passed: false,
+        detail: `${code}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    // 5. Messages list & single-doc read
+    const msgsColPath = `conversations/${selfConvId}/messages`;
+    try {
+      const listSnap = await getDocs(query(collection(db, 'conversations', selfConvId, 'messages'), limit(5)));
+      const singleSnap = msgCreated
+        ? await getDoc(doc(db, 'conversations', selfConvId, 'messages', testMsgId))
+        : null;
+      results.push({
+        label: 'Messages list & single-doc read',
+        path: msgsColPath,
+        passed: true,
+        detail: `Listed ${listSnap.size} message(s)${singleSnap ? ` · single get exists=${singleSnap.exists()}` : ''}.`,
+      });
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      results.push({
+        label: 'Messages list & single-doc read',
+        path: msgsColPath,
+        passed: false,
+        detail: `${code}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    // 6. Single saved-message delete in self-chat
+    try {
+      if (msgCreated) {
+        await deleteDoc(doc(db, 'conversations', selfConvId, 'messages', testMsgId));
+        results.push({
+          label: 'Saved-message delete cleanup',
+          path: msgPath,
+          passed: true,
+          detail: 'deleteDoc succeeded for own saved message in {uid}_{uid}.',
+        });
+      } else {
+        results.push({
+          label: 'Saved-message delete cleanup',
+          path: msgPath,
+          passed: false,
+          detail: 'Skipped because message create step failed.',
+        });
+      }
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      results.push({
+        label: 'Saved-message delete cleanup',
+        path: msgPath,
+        passed: false,
+        detail: `${code}: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+
+    setMsgRuleTestResults(results);
+    setMsgRuleTesting(false);
+  }, []);
+
   const runDiagnostics = useCallback(async () => {
     setRunning(true);
     try {
-      // 1 & 2. Server Functions (/api/health) + AI key present (never exposes key value)
+      // 1 & 2. Server Functions (/api/health) + AI key present + live test generation
       setFunctionsCheck({ status: 'checking', summary: 'Pinging /api/health...', detail: '' });
-      setAiKeyCheck({ status: 'checking', summary: 'Checking server env...', detail: '' });
+      setAiKeyCheck({ status: 'checking', summary: 'Checking server env & running test generation...', detail: '' });
       const t0 = performance.now();
       try {
-        const health = await apiGet<HealthApiResponse>('health');
+        const health = await apiGet<HealthApiResponse>('health', undefined, { fresh: '1' });
+        setHealthSnapshot(health);
         const ms = Math.round(performance.now() - t0);
+        const probe = health.testGeneration;
         setFunctionsCheck({
           status: health.ok ? 'ok' : 'error',
           summary: health.ok ? `Reachable (${ms} ms)` : 'Unhealthy response',
-          detail: `Runtime: ${health.runtime} · Node ${health.nodeVersion}`,
+          detail: `Runtime: ${health.runtime} · Node ${health.nodeVersion} · Daily AI quota: ${
+            health.dailyLimit || 80
+          }/user`,
         });
-        setAiKeyCheck({
-          status: health.aiKeyPresent ? 'ok' : 'error',
-          summary: health.aiKeyPresent ? 'Present (Yes)' : 'Missing (No)',
-          detail: health.aiKeyPresent
-            ? 'GEMINI_API_KEY is configured server-side (value never exposed).'
-            : 'Set GEMINI_API_KEY in Netlify Environment Variables (server-side, no VITE_ prefix).',
-        });
+        if (!health.aiKeyPresent) {
+          setAiKeyCheck({
+            status: 'error',
+            summary: 'Missing (No)',
+            detail:
+              'Set GEMINI_API_KEY in Vercel/Netlify Environment Variables (server-side only, never prefixed with VITE_).',
+          });
+        } else if (probe?.attempted && !probe.ok) {
+          setAiKeyCheck({
+            status: 'warn',
+            summary: 'Key Present (Test generation failed)',
+            detail: `Model ${probe.modelUsed} returned: ${probe.error || 'Unknown error'}`,
+          });
+        } else {
+          setAiKeyCheck({
+            status: 'ok',
+            summary: probe?.ok ? `Present · Probe OK (${probe.latencyMs} ms)` : 'Present (Yes)',
+            detail: probe?.ok
+              ? `Model used: ${probe.modelUsed} · Output: "${probe.snippet}" · Pro=${
+                  health.models?.pro || 'default'
+                }, Fast=${health.models?.fast || 'default'}`
+              : 'GEMINI_API_KEY is configured server-side (value never exposed).',
+          });
+        }
       } catch (err) {
+        setHealthSnapshot(null);
         console.error('[StatusPage] /api/health error:', err);
         setFunctionsCheck({
           status: 'error',
@@ -281,7 +516,7 @@ export function StatusPage() {
         setAiKeyCheck({
           status: 'error',
           summary: 'Unknown (functions unreachable)',
-          detail: 'Fix /api/* redirects in netlify.toml and public/_redirects first.',
+          detail: 'Verify vercel.json rewrites or netlify.toml redirects for /api/*.',
         });
       }
 
@@ -620,6 +855,60 @@ export function StatusPage() {
         })}
       </div>
 
+      {/* Active Server Models & Vercel/Netlify Authorized Domains Guidance */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-display font-bold text-base text-slate-950 dark:text-white">
+            AI Models &amp; Multi-Host Deployment Checklist
+          </h2>
+          {healthSnapshot?.runtime && (
+            <span className="font-mono text-[11px] font-semibold text-[#E85D04]">
+              Runtime: {healthSnapshot.runtime}
+            </span>
+          )}
+        </div>
+
+        {healthSnapshot?.models ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+              <span className="font-mono uppercase text-[10px] text-slate-500 block">GEMINI_MODEL_PRO</span>
+              <span className="font-mono font-bold text-slate-900 dark:text-white break-all">
+                {healthSnapshot.models.pro}
+              </span>
+            </div>
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+              <span className="font-mono uppercase text-[10px] text-slate-500 block">GEMINI_MODEL_FAST</span>
+              <span className="font-mono font-bold text-slate-900 dark:text-white break-all">
+                {healthSnapshot.models.fast}
+              </span>
+            </div>
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+              <span className="font-mono uppercase text-[10px] text-slate-500 block">GEMINI_MODEL_TTS</span>
+              <span className="font-mono font-bold text-slate-900 dark:text-white break-all">
+                {healthSnapshot.models.tts}
+              </span>
+            </div>
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+              <span className="font-mono uppercase text-[10px] text-slate-500 block">GEMINI_MODEL_STT</span>
+              <span className="font-mono font-bold text-slate-900 dark:text-white break-all">
+                {healthSnapshot.models.stt}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500">Model names appear once /api/health responds.</p>
+        )}
+
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3.5 text-xs space-y-1.5 text-slate-700 dark:text-slate-300">
+          <p className="font-semibold text-slate-950 dark:text-white">
+            Firebase Authorized Domains for Vercel &amp; Netlify
+          </p>
+          <p className="leading-relaxed">
+            In <strong>Firebase Console → Authentication → Settings → Authorized domains</strong>, make sure your Vercel preview/production domains (e.g. <code className="font-mono">your-app.vercel.app</code>), Netlify domain (<code className="font-mono">your-app.netlify.app</code>), any custom domain, and <code className="font-mono">localhost</code> are listed so Google sign-in and email verification redirects work everywhere.
+          </p>
+        </div>
+      </div>
+
       {/* Signup & Onboarding Firestore Rules Self-Test */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -646,6 +935,61 @@ export function StatusPage() {
           <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
             {ruleTestResults.map((item) => (
               <div key={item.path} className="p-3.5 flex items-start justify-between gap-3 text-xs">
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-semibold text-slate-900 dark:text-white">{item.label}</p>
+                  <p className="font-mono text-[11px] text-[#E85D04] break-all">Path: {item.path}</p>
+                  <p className="text-slate-600 dark:text-slate-400 break-words">{item.detail}</p>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 font-mono font-bold text-[11px] shrink-0 ${
+                    item.passed
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400'
+                  }`}
+                >
+                  {item.passed ? (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5" /> PASS
+                    </>
+                  ) : (
+                    <>
+                      <XCircle className="w-3.5 h-3.5" /> FAIL
+                    </>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Messaging & Saved-Chat Firestore Rules Self-Test */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display font-bold text-base text-slate-950 dark:text-white inline-flex items-center gap-2">
+              <MessageSquare className="w-4 h-4 text-[#E85D04]" />
+              Messaging &amp; Saved-Chat Rules Self-Test
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Tests non-existent conversation probe, self-chat creation, message send, read/typing metadata update, message read, and single saved-message deletion on <code className="font-mono">{firestoreDatabaseId}</code>.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={msgRuleTesting}
+            onClick={() => void runMessagesSelfTest()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#E85D04] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d15203] disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${msgRuleTesting ? 'animate-spin' : ''}`} />
+            {msgRuleTesting ? 'Testing messaging...' : 'Messages self-test'}
+          </button>
+        </div>
+
+        {msgRuleTestResults.length > 0 && (
+          <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-lg border border-slate-200 dark:border-slate-800">
+            {msgRuleTestResults.map((item, idx) => (
+              <div key={`${item.path}-${idx}`} className="p-3.5 flex items-start justify-between gap-3 text-xs">
                 <div className="min-w-0 space-y-0.5">
                   <p className="font-semibold text-slate-900 dark:text-white">{item.label}</p>
                   <p className="font-mono text-[11px] text-[#E85D04] break-all">Path: {item.path}</p>

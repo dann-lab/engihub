@@ -11,7 +11,7 @@ import {
   Search,
   User,
 } from 'lucide-react';
-import { collection, deleteDoc, doc, getDocs, increment, limit, query, setDoc, updateDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, increment, limit, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { db } from '../../lib/firebase';
@@ -34,6 +34,7 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
   const [searchText, setSearchText] = useState('');
   const [suggestions, setSuggestions] = useState<StudentProfile[]>(SEED_PROFILES.slice(0, 4));
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
+  const [unreadDmCount, setUnreadDmCount] = useState(0);
 
   useEffect(() => {
     const load = async () => {
@@ -61,10 +62,34 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
   }, [firebaseUser?.uid, profile]);
 
   useEffect(() => {
-    if (!firebaseUser) return;
+    if (!firebaseUser) {
+      setUnreadDmCount(0);
+      return;
+    }
     getDocs(query(collection(db, 'follows'), where('followerUid', '==', firebaseUser.uid)))
       .then((snap) => setFollowingIds(new Set(snap.docs.map((d) => d.data().followingUid as string))))
       .catch(() => {});
+
+    const unsub = onSnapshot(
+      query(
+        collection(db, 'conversations'),
+        where('participants', 'array-contains', firebaseUser.uid),
+        limit(40)
+      ),
+      (snap) => {
+        let total = 0;
+        snap.docs.forEach((d) => {
+          const unreadMap = d.data()?.unreadCounts as Record<string, number> | undefined;
+          const val = unreadMap?.[firebaseUser.uid];
+          if (typeof val === 'number' && val > 0) total += val;
+        });
+        setUnreadDmCount(total);
+      },
+      () => {
+        // ignore listener errors outside MessagesPage
+      }
+    );
+    return () => unsub();
   }, [firebaseUser]);
 
   const handleFollowToggle = async (target: StudentProfile) => {
@@ -147,6 +172,11 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
             >
               <Icon className="w-3.5 h-3.5" />
               <span>{item.label}</span>
+              {item.to === '/community/messages' && unreadDmCount > 0 && (
+                <span className="ml-0.5 rounded-full bg-emerald-600 text-white px-1.5 py-0.5 text-[10px] font-mono leading-none">
+                  {unreadDmCount > 99 ? '99+' : unreadDmCount}
+                </span>
+              )}
             </NavLink>
           );
         })}
@@ -172,7 +202,12 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
                   }
                 >
                   <Icon className="w-4 h-4" />
-                  <span>{item.label}</span>
+                  <span className="flex-1">{item.label}</span>
+                  {item.to === '/community/messages' && unreadDmCount > 0 && (
+                    <span className="rounded-full bg-emerald-600 text-white px-2 py-0.5 text-[10px] font-mono font-bold leading-none">
+                      {unreadDmCount > 99 ? '99+' : unreadDmCount}
+                    </span>
+                  )}
                 </NavLink>
               );
             })}

@@ -1,11 +1,13 @@
-import { decodeFirebaseUser, jsonResponse, parseJsonRequest } from './_shared/aiCore.mjs';
+import { decodeFirebaseUser } from './quota';
+import { CoreResponse, ParsedApiRequest } from './types';
 
-export async function executeHelpNotify(body = {}, authHeader = '') {
-  const user = decodeFirebaseUser(authHeader);
+export async function handleHelpNotify(req: ParsedApiRequest): Promise<CoreResponse> {
+  const user = decodeFirebaseUser(req.authHeader);
   if (!user) {
     return { status: 401, json: { ok: false, error: 'Authentication required.' } };
   }
 
+  const body = req.body || {};
   const ticketNumber = String(body.ticketNumber || '').trim().slice(0, 32);
   const category = String(body.category || 'other').trim().slice(0, 40);
   const subject = String(body.subject || '').trim().slice(0, 160);
@@ -24,7 +26,9 @@ export async function executeHelpNotify(body = {}, authHeader = '') {
     process.env.ADMIN_EMAIL ||
     'danielolorunlana59@gmail.com'
   ).trim();
-  const fromEmail = (process.env.HELP_DESK_FROM_EMAIL || 'NIGINE Help Desk <onboarding@resend.dev>').trim();
+  const fromEmail = (
+    process.env.HELP_DESK_FROM_EMAIL || 'NIGINE Help Desk <onboarding@resend.dev>'
+  ).trim();
 
   if (!resendKey) {
     return {
@@ -74,15 +78,3 @@ export async function executeHelpNotify(body = {}, authHeader = '') {
     return { status: 200, json: { ok: true, emailed: false } };
   }
 }
-
-export default async (req) => {
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204 });
-  if (req.method !== 'POST') return jsonResponse({ error: 'Method not allowed.' }, 405);
-
-  const parsed = await parseJsonRequest(req);
-  if (!parsed.ok) return jsonResponse({ error: parsed.error }, parsed.status);
-
-  const authHeader = req.headers.get('authorization') || '';
-  const outcome = await executeHelpNotify(parsed.body, authHeader);
-  return jsonResponse(outcome.json, outcome.status);
-};

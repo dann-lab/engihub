@@ -8,7 +8,14 @@
 
 [functions]
   node_bundler = "esbuild"
-  included_files = ["netlify/functions/_shared/**"]
+  included_files = ["src/server/core/**", "firebase-applet-config.json"]
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "camera=(self), microphone=(self), geolocation=(self)"
 
 [[headers]]
   for = "/sw.js"

@@ -17,14 +17,20 @@ import {
   updateProfile as firebaseUpdateProfile,
 } from 'firebase/auth';
 import {
+  collection,
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   increment,
+  limit,
   onSnapshot,
+  query,
   runTransaction,
   setDoc,
   updateDoc,
+  where,
+  writeBatch,
   arrayUnion,
   arrayRemove,
 } from 'firebase/firestore';
@@ -56,6 +62,10 @@ import {
   unsubscribeAllFirestoreListeners,
   writeCachedSessionHint,
 } from '../lib/sessionCleanup';
+import {
+  clearAuthorProfileCache,
+  primeAuthorProfileCache,
+} from '../lib/authorProfileCache';
 
 export type AuthStatus = 'loading' | 'signedIn' | 'signedOut';
 
@@ -232,6 +242,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         unsubscribeAllFirestoreListeners();
 
         clearSessionHintCache();
+        clearAuthorProfileCache();
         setWasSignedInHintState(false);
 
         ensuredUidRef.current = null;
@@ -559,8 +570,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Live listeners below handle updates & error reporting
       });
 
+    let privFailed = false;
+    let profFailed = false;
+
     const finishIfReady = () => {
       if (privLoaded && profLoaded) {
+        readFailed = privFailed || profFailed;
+        if (!readFailed) {
+          setProfileError(null);
+        }
         syncCache(latestProf, latestPriv);
         void ensureMissingDocsAfterLogin();
       }
@@ -571,6 +589,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         doc(db, 'users', uid),
         (snap) => {
           if (cancelled) return;
+          privFailed = false;
           latestPriv = snap.exists() ? (snap.data() as UserPrivate) : null;
           setUserPrivate(latestPriv);
           privLoaded = true;
@@ -578,6 +597,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         },
         (err) => {
           if (cancelled) return;
+          privFailed = true;
           readFailed = true;
           const mapped = mapFirestoreStepError(
             'profile-read',
@@ -596,13 +616,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         doc(db, 'profiles', uid),
         (snap) => {
           if (cancelled) return;
+          profFailed = false;
           latestProf = snap.exists() ? (snap.data() as StudentProfile) : null;
+          if (latestProf) {
+            primeAuthorProfileCache(uid, latestProf);
+          }
           setProfile(latestProf);
           profLoaded = true;
           finishIfReady();
         },
         (err) => {
           if (cancelled) return;
+          profFailed = true;
           readFailed = true;
           const mapped = mapFirestoreStepError(
             'profile-read',
@@ -739,11 +764,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [authStatus, firebaseUser, isEmailVerified]);
 
+  const runWithNetworkRetry = async <T,>(fn: () => Promise<T>): Promise<T> => {
+    const delays = [500, 1200];
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        return await fn();
+      } catch (err: unknown) {
+        lastErr = err;
+        const code = String((err as { code?: string })?.code || '');
+        if (code !== 'auth/network-request-failed' || attempt === delays.length) {
+          throw err;
+        }
+        await new Promise((r) => window.setTimeout(r, delays[attempt]));
+      }
+    }
+    throw lastErr;
+  };
+
   const signUpWithEmail = useCallback(
     async (email: string, password: string) => {
       setSessionMessage('');
       setProfileError(null);
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const cred = await runWithNetworkRetry(() =>
+        createUserWithEmailAndPassword(auth, email.trim(), password)
+      );
       await cred.user.getIdToken(true).catch(() => {});
       setWasSignedInHint(true);
       setWasSignedInHintState(true);
@@ -761,7 +806,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signInWithEmail = useCallback(async (email: string, password: string) => {
     setSessionMessage('');
     setProfileError(null);
-    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    const cred = await runWithNetworkRetry(() =>
+      signInWithEmailAndPassword(auth, email.trim(), password)
+    );
     await cred.user.getIdToken().catch(() => {});
     setWasSignedInHint(true);
     setWasSignedInHintState(true);
@@ -783,6 +830,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const lower = msg.toLowerCase();
       const isIframeOrStorageIssue =
         IFRAME_POPUP_ERROR_CODES.has(code) ||
+        code === 'auth/network-request-failed' ||
         lower.includes('storage') ||
         lower.includes('iframe') ||
         lower.includes('cross-origin') ||
@@ -807,7 +855,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const resetPassword = useCallback(async (email: string) => {
-    await sendPasswordResetEmail(auth, email.trim());
+    await runWithNetworkRetry(() => sendPasswordResetEmail(auth, email.trim()));
   }, []);
 
   const resendVerificationEmail = useCallback(async () => {
@@ -1251,9 +1299,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
       }
 
+      const now = allowed.updatedAt as string;
+      let updatedSnapshot: StudentProfile | null = null;
       setProfile((prev) => {
         if (!prev) return prev;
         const next = { ...prev, ...updates };
+        updatedSnapshot = next;
+        primeAuthorProfileCache(user.uid, next);
         writeCachedSessionHint(
           user.uid,
           next as unknown as Record<string, unknown>,
@@ -1261,6 +1313,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         );
         return next;
       });
+
+      if (
+        updates.avatarUrl !== undefined ||
+        updates.fullName !== undefined ||
+        updates.universityShort !== undefined ||
+        updates.discipline !== undefined
+      ) {
+        const postUpdates: Record<string, unknown> = { updatedAt: now };
+        if (updates.avatarUrl !== undefined) postUpdates.authorAvatar = updates.avatarUrl;
+        if (updates.fullName !== undefined) postUpdates.authorName = updates.fullName;
+        if (updates.universityShort !== undefined) postUpdates.authorUniversity = updates.universityShort;
+        if (updates.discipline !== undefined) postUpdates.authorDiscipline = updates.discipline;
+
+        // Quietly propagate profile photo / display name changes to existing posts
+        void getDocs(
+          query(
+            collection(db, 'posts'),
+            where('visibility', '==', 'public'),
+            where('authorId', '==', user.uid),
+            limit(60)
+          )
+        )
+          .then(async (snap) => {
+            if (snap.empty) return;
+            const batch = writeBatch(db);
+            snap.docs.forEach((d) => batch.update(d.ref, postUpdates));
+            await batch.commit();
+          })
+          .catch(() => {
+            // Non-blocking; live author cache already reflects updated avatar
+          });
+      }
+
+      if (!updatedSnapshot) {
+        primeAuthorProfileCache(user.uid, updates);
+      }
     } catch (err) {
       const mapped = mapFirestoreStepError('firestore', err, 'Could not update profile.');
       throw new Error(mapped.friendlyMessage);

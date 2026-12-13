@@ -9,6 +9,7 @@ import {
   Edit3,
   Globe,
   LogOut,
+  Mail,
   QrCode,
   ShieldCheck,
   Star,
@@ -67,6 +68,7 @@ export function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'posts' | 'media'>('posts');
   const [isFollowing, setIsFollowing] = useState(false);
+  const [followsMe, setFollowsMe] = useState(false);
   const [starredIds, setStarredIds] = useState<Set<string>>(new Set());
 
   // Modals
@@ -144,9 +146,19 @@ export function ProfilePage() {
   }, [viewedProfile?.bannerUrl]);
 
   useEffect(() => {
-    if (!firebaseUser || !viewedProfile || viewedProfile.uid.startsWith('seed_')) return;
-    getDoc(doc(db, 'follows', `${firebaseUser.uid}_${viewedProfile.uid}`))
-      .then((s) => setIsFollowing(s.exists()))
+    if (!firebaseUser || !viewedProfile || viewedProfile.uid.startsWith('seed_')) {
+      setIsFollowing(false);
+      setFollowsMe(false);
+      return;
+    }
+    Promise.all([
+      getDoc(doc(db, 'follows', `${firebaseUser.uid}_${viewedProfile.uid}`)),
+      getDoc(doc(db, 'follows', `${viewedProfile.uid}_${firebaseUser.uid}`)),
+    ])
+      .then(([s1, s2]) => {
+        setIsFollowing(s1.exists());
+        setFollowsMe(s2.exists());
+      })
       .catch(() => {});
   }, [firebaseUser, viewedProfile]);
 
@@ -472,17 +484,27 @@ export function ProfilePage() {
                 </button>
               </>
             ) : (
-              <button
-                type="button"
-                onClick={() => void handleFollowToggle()}
-                className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
-                  isFollowing
-                    ? 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                    : 'bg-[#E85D04] text-white hover:bg-[#d15203]'
-                }`}
-              >
-                {isFollowing ? 'Following' : 'Follow'}
-              </button>
+              <>
+                {isFollowing && followsMe && !viewedProfile.uid.startsWith('seed_') && (
+                  <Link
+                    to={`/community/messages?to=${encodeURIComponent(viewedProfile.uid)}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-[#E85D04]"
+                  >
+                    <Mail className="w-3.5 h-3.5" /> Message
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleFollowToggle()}
+                  className={`rounded-lg px-4 py-2 text-xs font-semibold transition-colors ${
+                    isFollowing
+                      ? 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                      : 'bg-[#E85D04] text-white hover:bg-[#d15203]'
+                  }`}
+                >
+                  {isFollowing ? 'Following' : 'Follow'}
+                </button>
+              </>
             )}
           </div>
         </div>

@@ -664,10 +664,6 @@ export async function uploadProfileOrCoverImage(
   blob: Blob,
   onProgress?: (pct: number) => void
 ): Promise<UploadResult> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    throw new Error('You appear to be offline. Check your internet connection and try again.');
-  }
-
   onProgress?.(10);
 
   const dims =
@@ -743,10 +739,6 @@ export async function uploadImageWithProgress(
   blob: Blob,
   onProgress?: (pct: number) => void
 ): Promise<UploadResult> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    throw new Error('You appear to be offline. Check your network and try again.');
-  }
-
   const uid = auth.currentUser?.uid || '';
   if (uid && path.includes(`users/${uid}/avatar`)) {
     return uploadProfileOrCoverImage(uid, 'avatar', blob, onProgress);

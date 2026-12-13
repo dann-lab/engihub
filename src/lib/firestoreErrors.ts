@@ -243,8 +243,11 @@ export function mapAuthStepError(
         step,
         code,
         rawMessage,
-        friendlyMessage: 'Check your internet connection and try again.',
-        isUnknown: false,
+        friendlyMessage: inIframe && step === 'google-signin'
+          ? 'Could not complete Google sign-in inside this embedded preview. Open the app in a new tab or sign in with email and password.'
+          : 'Could not reach the sign-in server. Check your internet connection or disable any VPN/ad-blocker blocking Google Auth, then try again.',
+        isUnknown: true,
+        needsNewTab: inIframe && step === 'google-signin',
       };
     case 'auth/user-disabled':
       return {

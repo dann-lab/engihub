@@ -62,6 +62,8 @@ export function AuthPage() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [authError, setAuthError] = useState<StructuredAppError | null>(null);
+  const [netProbe, setNetProbe] = useState<string>('');
+  const [probingNet, setProbingNet] = useState(false);
 
   // Forgot password state
   const [resetEmail, setResetEmail] = useState('');
@@ -124,9 +126,37 @@ export function AuthPage() {
     return () => window.clearInterval(timer);
   }, [verifyCooldown]);
 
+  const runConnectivityCheck = async () => {
+    setProbingNet(true);
+    setNetProbe('');
+    try {
+      const appOk = await fetch('/api/health?ping=1', { cache: 'no-store' })
+        .then((r) => r.ok)
+        .catch(() => false);
+      const googleOk = await fetch('https://identitytoolkit.googleapis.com/', {
+        mode: 'no-cors',
+        cache: 'no-store',
+      })
+        .then(() => true)
+        .catch(() => false);
+      if (appOk && !googleOk) {
+        setNetProbe(
+          'Your browser can reach NIGINE, but something on your device or network (ad-blocker, VPN, firewall, or DNS) is blocking identitytoolkit.googleapis.com.'
+        );
+      } else if (!appOk && !googleOk) {
+        setNetProbe('Both NIGINE and Google Auth are unreachable — check your internet connection.');
+      } else {
+        setNetProbe('Both NIGINE and Google Auth responded. Try signing in again now.');
+      }
+    } finally {
+      setProbingNet(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
+    setNetProbe('');
     clearSessionMessage();
 
     if (!email.trim() || !password) {
@@ -135,16 +165,6 @@ export function AuthPage() {
         code: 'validation/missing-fields',
         rawMessage: 'Email or password empty',
         friendlyMessage: 'Enter your email and password.',
-        isUnknown: false,
-      });
-      return;
-    }
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setAuthError({
-        step: 'authentication',
-        code: 'auth/network-request-failed',
-        rawMessage: 'Browser offline',
-        friendlyMessage: 'Check your internet connection and try again.',
         isUnknown: false,
       });
       return;
@@ -180,16 +200,6 @@ export function AuthPage() {
   const handleGoogle = async () => {
     setAuthError(null);
     clearSessionMessage();
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setAuthError({
-        step: 'google-signin',
-        code: 'auth/network-request-failed',
-        rawMessage: 'Browser offline',
-        friendlyMessage: 'Check your internet connection and try again.',
-        isUnknown: false,
-      });
-      return;
-    }
 
     setBusy(true);
     try {
@@ -220,16 +230,6 @@ export function AuthPage() {
       });
       return;
     }
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setResetError({
-        step: 'password-reset',
-        code: 'auth/network-request-failed',
-        rawMessage: 'Browser offline',
-        friendlyMessage: 'You appear to be offline. Check your internet and try again.',
-        isUnknown: false,
-      });
-      return;
-    }
     if (cooldown > 0) return;
 
     setBusy(true);
@@ -253,10 +253,6 @@ export function AuthPage() {
   const handleResendAfterSignup = async () => {
     if (busy || verifyCooldown > 0) return;
     setVerifyResendError('');
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setVerifyResendError('You appear to be offline. Check your internet and try again.');
-      return;
-    }
     setBusy(true);
     try {
       await resendVerificationEmail();
@@ -647,7 +643,30 @@ export function AuthPage() {
                     >
                       <p>{authError.friendlyMessage}</p>
                       {authError.isUnknown && (
-                        <p className="font-mono text-[10px] opacity-80">Code: {authError.code}</p>
+                        <p className="font-mono text-[10px] opacity-80 break-all">
+                          Code: {authError.code}
+                          {authError.rawMessage && authError.rawMessage !== authError.code
+                            ? ` · ${authError.rawMessage}`
+                            : ''}
+                        </p>
+                      )}
+                      {authError.code === 'auth/network-request-failed' && (
+                        <div className="space-y-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            disabled={probingNet}
+                            onClick={() => void runConnectivityCheck()}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-rose-500/40 px-2.5 py-1 text-[11px] font-semibold hover:bg-rose-500/15 disabled:opacity-50"
+                          >
+                            <RefreshCw className={`w-3 h-3 ${probingNet ? 'animate-spin' : ''}`} />
+                            {probingNet ? 'Checking reachability...' : 'Diagnose connection'}
+                          </button>
+                          {netProbe && (
+                            <p className="text-[11px] leading-relaxed text-rose-700 dark:text-rose-300">
+                              {netProbe}
+                            </p>
+                          )}
+                        </div>
                       )}
                       {authError.needsNewTab && (
                         <a

@@ -83,13 +83,11 @@ export async function clearAllUserClientStorage(): Promise<void> {
     }
   }
 
-  // 3. Clear Firebase Auth / Firestore / app IndexedDB caches belonging to the user
+  // 3. Clear app-owned IndexedDB caches belonging to the user.
+  // Avoid deleting live Firebase Auth / Firestore IndexedDB databases mid-session,
+  // because signOut(auth) already clears credentials and deleting open DBs can block re-login.
   if (typeof indexedDB !== 'undefined') {
-    const dbNames = new Set<string>([
-      'firebaseLocalStorageDb',
-      'firebase-heartbeat-database',
-      'firebase-installations-database',
-    ]);
+    const dbNames = new Set<string>();
 
     try {
       const idbWithDatabases = indexedDB as IDBFactory & {
@@ -100,12 +98,7 @@ export async function clearAllUserClientStorage(): Promise<void> {
         for (const info of existing) {
           if (info.name) {
             const lower = info.name.toLowerCase();
-            if (
-              lower.includes('firebase') ||
-              lower.includes('firestore') ||
-              lower.includes('nigine') ||
-              lower.includes('enginehub')
-            ) {
+            if (lower.includes('nigine') || lower.includes('enginehub')) {
               dbNames.add(info.name);
             }
           }
@@ -115,7 +108,9 @@ export async function clearAllUserClientStorage(): Promise<void> {
       // Some browsers (e.g. Firefox) do not implement indexedDB.databases()
     }
 
-    await Promise.all(Array.from(dbNames).map((name) => deleteIndexedDbByName(name)));
+    if (dbNames.size > 0) {
+      await Promise.all(Array.from(dbNames).map((name) => deleteIndexedDbByName(name)));
+    }
   }
 }
 

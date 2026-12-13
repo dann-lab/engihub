@@ -1,38 +1,38 @@
 import { Type } from '@google/genai';
-import {
-  authenticateAndRateLimit,
-  createPostHandler,
-  fence,
-  generateWithFallback,
-  getAiClient,
-  validateQuestions,
-} from './_shared/aiCore.mjs';
+import { generateWithFallback, getAiClient } from './ai';
+import { fence, ValidatedQuestion, validateQuestions } from './http';
+import { authenticateAndRateLimit } from './quota';
+import { CoreResponse, ParsedApiRequest } from './types';
 
-export async function executeCbtGenerate(body, authHeader) {
-  const gate = authenticateAndRateLimit(authHeader);
-  if (!gate.ok) return gate;
+export async function handleCbtGenerate(req: ParsedApiRequest): Promise<CoreResponse> {
+  const gate = await authenticateAndRateLimit(req.authHeader, 'cbt-generate');
+  if (!gate.ok) {
+    return { status: gate.status || 401, json: gate.json };
+  }
 
-  const {
-    course = 'General Engineering',
-    topic = 'Engineering Fundamentals',
-    count = 5,
-    difficulty = 'exam',
-    questionTypes = ['mcq', 'tf', 'numerical'],
-    sourceText = '',
-    excludeQuestions = [],
-  } = body || {};
+  const body = req.body || {};
+  const course = typeof body.course === 'string' ? body.course.trim() : 'General Engineering';
+  const topic = typeof body.topic === 'string' ? body.topic.trim() : 'Engineering Fundamentals';
+  const count = Number(body.count) || 5;
+  const difficulty = typeof body.difficulty === 'string' ? body.difficulty.trim() : 'exam';
+  const rawTypes = Array.isArray(body.questionTypes) ? body.questionTypes : ['mcq', 'tf', 'numerical'];
+  const sourceText = typeof body.sourceText === 'string' ? body.sourceText : '';
+  const excludeQuestions = Array.isArray(body.excludeQuestions) ? body.excludeQuestions : [];
 
-  // Cap at 10 per function call to stay fast within Netlify Function timeouts
-  const safeCount = Math.min(Math.max(Number(count) || 5, 1), 10);
-  const allowedTypes = Array.isArray(questionTypes) && questionTypes.length ? questionTypes : ['mcq'];
-  const avoidList = Array.isArray(excludeQuestions)
-    ? excludeQuestions.slice(0, 15).map((q) => `- ${String(q).slice(0, 140)}`).join('\n')
-    : '';
+  // Hard cap at 10 questions per serverless request to stay well within Vercel/Netlify timeouts
+  const safeCount = Math.min(Math.max(Math.floor(count), 1), 10);
+  const allowedTypes = rawTypes.length
+    ? rawTypes.map((t) => String(t).slice(0, 20))
+    : ['mcq'];
+  const avoidList = excludeQuestions
+    .slice(0, 15)
+    .map((q) => `- ${String(q).slice(0, 140)}`)
+    .join('\n');
 
   const prompt = `Generate ${safeCount + 2} rigorous Nigerian university engineering CBT questions.
-Course: ${String(course).slice(0, 100)}
-Topic: ${String(topic).slice(0, 200)}
-Difficulty: ${String(difficulty).slice(0, 20)}
+Course: ${course.slice(0, 100)}
+Topic: ${topic.slice(0, 200)}
+Difficulty: ${difficulty.slice(0, 20)}
 Allowed question types: ${allowedTypes.join(', ')}
 ${avoidList ? `Do NOT repeat or paraphrase any of these already-generated questions:\n${avoidList}\n` : ''}${
     sourceText ? fence(sourceText, 'SOURCE NOTES TO TEST FROM', 18000) : ''
@@ -71,16 +71,21 @@ Strict quality requirements:
   };
 
   const ai = getAiClient();
-  let validQuestions = [];
+  let validQuestions: ValidatedQuestion[] = [];
+
   for (let attempt = 0; attempt < 2; attempt++) {
-    const resp = await generateWithFallback(ai, {
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: schema,
+    const resp = await generateWithFallback(
+      ai,
+      {
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+        },
       },
-    });
-    const parsed = JSON.parse(resp.text || '{"questions":[]}');
+      { preferPro: true }
+    );
+    const parsed = JSON.parse(resp.text || '{"questions":[]}') as { questions?: unknown };
     validQuestions = validateQuestions(parsed.questions);
     if (validQuestions.length >= Math.min(safeCount, 3)) break;
   }
@@ -100,5 +105,3 @@ Strict quality requirements:
     },
   };
 }
-
-export default createPostHandler(executeCbtGenerate);

@@ -2,24 +2,16 @@ import express, { Request, Response, NextFunction } from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
-// @ts-ignore - shared ESM Netlify Functions
-import { buildHealthPayload } from './netlify/functions/health.mjs';
-// @ts-ignore
-import { executeTutor } from './netlify/functions/tutor.mjs';
-// @ts-ignore
-import { executeNotesExplain } from './netlify/functions/notes-explain.mjs';
-// @ts-ignore
-import { executeNotesChat } from './netlify/functions/notes-chat.mjs';
-// @ts-ignore
-import { executeCbtGenerate } from './netlify/functions/cbt-generate.mjs';
-// @ts-ignore
-import { executeSiwesMatch } from './netlify/functions/siwes-match.mjs';
-// @ts-ignore
-import { executeLogbookHelp } from './netlify/functions/logbook-help.mjs';
-// @ts-ignore
-import { executeHelpNotify } from './netlify/functions/help-notify.mjs';
-// @ts-ignore
-import { mapAiError } from './netlify/functions/_shared/aiCore.mjs';
+import { mapAiError } from './src/server/core/ai';
+import { handleHealth } from './src/server/core/health';
+import { handleTutor } from './src/server/core/tutor';
+import { handleNotesExplain } from './src/server/core/notesExplain';
+import { handleNotesChat } from './src/server/core/notesChat';
+import { handleCbtGenerate } from './src/server/core/cbtGenerate';
+import { handleSiwesMatch } from './src/server/core/siwesMatch';
+import { handleLogbookHelp } from './src/server/core/logbookHelp';
+import { handleHelpNotify } from './src/server/core/helpNotify';
+import { CoreResponse, ParsedApiRequest } from './src/server/core/types';
 
 dotenv.config();
 
@@ -36,8 +28,8 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Match Netlify Function 6 MB hard limit locally (4.8 MB JSON ceiling)
-app.use(express.json({ limit: '5mb' }));
+// Match Vercel 4.5 MB limit locally (4.2 MB JSON ceiling)
+app.use(express.json({ limit: '4.5mb' }));
 
 // Ensure Express JSON / payload errors always return JSON (never HTML)
 app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
@@ -45,7 +37,7 @@ app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
     const status = (err as { status?: number; type?: string })?.type === 'entity.too.large' ? 413 : 400;
     const message =
       status === 413
-        ? 'Request body is too large. Split large files or upload smaller chunks.'
+        ? 'Request body is too large (max ~4.2 MB). Split large files or upload smaller chunks.'
         : 'Malformed JSON request body.';
     res.status(status).json({ error: message });
     return;
@@ -53,50 +45,71 @@ app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
   next(err);
 });
 
-type ActionExecutor = (
-  body: Record<string, unknown>,
-  authHeader: string
-) => Promise<{
-  status?: number;
-  json?: Record<string, unknown>;
-  stream?: AsyncIterable<{ text?: string }>;
-  remainingDaily?: number;
-}>;
+function toParsedRequest(req: Request): ParsedApiRequest {
+  const headers: Record<string, string> = {};
+  Object.entries(req.headers).forEach(([key, val]) => {
+    if (typeof val === 'string') headers[key.toLowerCase()] = val;
+    else if (Array.isArray(val)) headers[key.toLowerCase()] = val.join(', ');
+  });
 
-function mountFunction(routePath: string, executor: ActionExecutor) {
+  const query: Record<string, string> = {};
+  Object.entries(req.query).forEach(([key, val]) => {
+    if (typeof val === 'string') query[key] = val;
+    else if (Array.isArray(val) && typeof val[0] === 'string') query[key] = val[0];
+  });
+
+  const body =
+    req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? (req.body as Record<string, unknown>)
+      : {};
+
+  return {
+    method: req.method,
+    headers,
+    query,
+    body,
+    authHeader: req.headers.authorization || '',
+  };
+}
+
+async function sendCoreOutcome(res: Response, routePath: string, outcome: CoreResponse) {
+  if (outcome.headers) {
+    Object.entries(outcome.headers).forEach(([k, v]) => res.setHeader(k, v));
+  }
+
+  if (outcome.stream) {
+    const remainingDaily =
+      typeof outcome.json?.remainingDaily === 'number' ? outcome.json.remainingDaily : undefined;
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-RateLimit-Remaining-Daily', String(remainingDaily ?? ''));
+    res.flushHeaders?.();
+
+    try {
+      for await (const chunk of outcome.stream) {
+        if (chunk?.text) {
+          res.write(`data: ${JSON.stringify({ chunk: chunk.text })}\n\n`);
+        }
+      }
+      res.write(`data: ${JSON.stringify({ done: true, remainingDaily })}\n\n`);
+    } catch (err: unknown) {
+      console.error(`[NIGINE local stream error ${routePath}]`, err);
+      res.write(`data: ${JSON.stringify({ error: 'The AI is busy, try again in a moment.' })}\n\n`);
+    } finally {
+      res.end();
+    }
+    return;
+  }
+
+  res.status(outcome.status ?? 200).json(outcome.json || {});
+}
+
+function mountCorePost(routePath: string, handler: (req: ParsedApiRequest) => Promise<CoreResponse>) {
   app.post(routePath, async (req, res) => {
     try {
-      const authHeader = req.headers.authorization || '';
-      const outcome = await executor(req.body || {}, authHeader);
-
-      if (outcome.stream) {
-        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-cache, no-transform');
-        res.setHeader('Connection', 'keep-alive');
-        res.setHeader('X-RateLimit-Remaining-Daily', String(outcome.remainingDaily ?? ''));
-        res.flushHeaders?.();
-
-        try {
-          for await (const chunk of outcome.stream) {
-            if (chunk?.text) {
-              res.write(`data: ${JSON.stringify({ chunk: chunk.text })}\n\n`);
-            }
-          }
-          res.write(
-            `data: ${JSON.stringify({ done: true, remainingDaily: outcome.remainingDaily })}\n\n`
-          );
-        } catch (err: unknown) {
-          console.error(`[NIGINE local stream error ${routePath}]`, err);
-          res.write(
-            `data: ${JSON.stringify({ error: 'The AI is busy, try again in a moment.' })}\n\n`
-          );
-        } finally {
-          res.end();
-        }
-        return;
-      }
-
-      res.status(outcome.status ?? 200).json(outcome.json || {});
+      const outcome = await handler(toParsedRequest(req));
+      await sendCoreOutcome(res, routePath, outcome);
     } catch (err: unknown) {
       const mapped = mapAiError(err);
       res.status(mapped.status).json(mapped.json);
@@ -104,21 +117,33 @@ function mountFunction(routePath: string, executor: ActionExecutor) {
   });
 }
 
-// Local dev bridge matching Netlify /api/* routes 1:1
-app.get('/api/health', (_req, res) => {
-  res.status(200).json(buildHealthPayload());
-});
-app.post('/api/health', (_req, res) => {
-  res.status(200).json(buildHealthPayload());
+app.get('/api/health', async (req, res) => {
+  try {
+    const outcome = await handleHealth(toParsedRequest(req));
+    await sendCoreOutcome(res, '/api/health', outcome);
+  } catch (err: unknown) {
+    const mapped = mapAiError(err);
+    res.status(mapped.status).json(mapped.json);
+  }
 });
 
-mountFunction('/api/tutor', executeTutor);
-mountFunction('/api/notes-explain', executeNotesExplain);
-mountFunction('/api/notes-chat', executeNotesChat);
-mountFunction('/api/cbt-generate', executeCbtGenerate);
-mountFunction('/api/siwes-match', executeSiwesMatch);
-mountFunction('/api/logbook-help', executeLogbookHelp);
-mountFunction('/api/help-notify', executeHelpNotify);
+app.post('/api/health', async (req, res) => {
+  try {
+    const outcome = await handleHealth(toParsedRequest(req));
+    await sendCoreOutcome(res, '/api/health', outcome);
+  } catch (err: unknown) {
+    const mapped = mapAiError(err);
+    res.status(mapped.status).json(mapped.json);
+  }
+});
+
+mountCorePost('/api/tutor', handleTutor);
+mountCorePost('/api/notes-explain', handleNotesExplain);
+mountCorePost('/api/notes-chat', handleNotesChat);
+mountCorePost('/api/cbt-generate', handleCbtGenerate);
+mountCorePost('/api/siwes-match', handleSiwesMatch);
+mountCorePost('/api/logbook-help', handleLogbookHelp);
+mountCorePost('/api/help-notify', handleHelpNotify);
 
 // Catch unknown /api/* routes with JSON 404 (never fall through to index.html)
 app.all('/api/*', (_req, res) => {
