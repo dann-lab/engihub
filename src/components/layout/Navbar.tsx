@@ -16,6 +16,8 @@ const NAV_LINKS = [
   { label: 'Notes', to: '/notes' },
   { label: 'CBT', to: '/cbt' },
   { label: 'SIWES', to: '/siwes' },
+  { label: 'GPA', to: '/gpa' },
+  { label: 'Play', to: '/play' },
   { label: 'Community', to: '/community' },
 ];
 

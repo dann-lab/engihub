@@ -8,12 +8,16 @@ function buildTutorSystem(context: Record<string, unknown>): string {
     new: 'MODE: "Explain like I am new". Start from zero, define every symbol and term before using it, use small baby steps, and check intuition before formulas.',
     exam: 'MODE: "Exam mode". Be concise and high-yield: state governing formulas, key definitions, SI units, common Nigerian university exam traps, and compact worked steps.',
     deep: 'MODE: "Deep dive". Provide rigorous derivations from first principles, boundary assumptions, physical meaning of every term, and edge cases.',
+    socratic:
+      'MODE: "Socratic guide". Do not give away the final answer immediately. Ask 1 or 2 guiding conceptual questions to help the student think through the next step themselves.',
     reallife:
       'MODE: "Real-life Nigerian example". Anchor every explanation in real Nigerian engineering contexts such as NEPA/national grid voltage drops, diesel generators, rooftop solar inverters, Lagos coastal road drainage, Port Harcourt refineries, or telecom base stations.',
+    checkwork:
+      'MODE: "Check my working". Analyze the student\'s pasted solution or photo calculation step-by-step, pinpoint any algebraic, sign, unit, or conceptual mistake gently, and show the corrected derivation.',
   };
 
   const modeKey = String(context?.mode || 'new');
-  return `You are Engi, the engineering study tutor inside NIGINE for Nigerian university and polytechnic students.
+  return `You are Engi, the expert engineering study tutor inside NIGINE for Nigerian university and polytechnic students.
 Student context:
 - Department: ${String(context?.department || 'General Engineering').slice(0, 80)}
 - Level: ${String(context?.level || '200L').slice(0, 20)}
@@ -37,8 +41,11 @@ export async function handleTutor(req: ParsedApiRequest): Promise<CoreResponse> 
 
   const body = req.body || {};
   const message = typeof body.message === 'string' ? body.message.trim() : '';
-  if (!message) {
-    return { status: 400, json: { error: 'Ask Engi a question or enter an engineering topic.' } };
+  const fileBase64 = typeof body.fileBase64 === 'string' ? body.fileBase64 : '';
+  const mimeType = typeof body.mimeType === 'string' ? body.mimeType.trim() : '';
+
+  if (!message && !fileBase64) {
+    return { status: 400, json: { error: 'Ask Engi a question or attach a photo/working.' } };
   }
   if (message.length > 16000) {
     return { status: 400, json: { error: 'Question is too long (max 16,000 characters).' } };
@@ -60,14 +67,22 @@ export async function handleTutor(req: ParsedApiRequest): Promise<CoreResponse> 
     })
     .join('\n\n');
 
-  const prompt = `${transcript ? `Previous conversation:\n${transcript}\n\n` : ''}${
+  const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
+  if (fileBase64 && mimeType) {
+    const cleanB64 = fileBase64.replace(/^data:[a-zA-Z0-9/+.-]+;base64,/, '');
+    parts.push({ inlineData: { mimeType: mimeType.slice(0, 80), data: cleanB64 } });
+  }
+
+  const promptText = `${transcript ? `Previous conversation:\n${transcript}\n\n` : ''}${
     quickAction ? `Follow-up instruction: ${quickAction.slice(0, 120)}\n` : ''
-  }${fence(message, 'STUDENT QUESTION')}`;
+  }${message ? fence(message, 'STUDENT QUESTION') : 'Please analyze the attached image/working.'}`;
+
+  parts.push({ text: promptText });
 
   const stream = await generateStreamWithFallback(
     ai,
     {
-      contents: prompt,
+      contents: { parts },
       config: { systemInstruction: buildTutorSystem(context) },
     },
     { preferPro: true }

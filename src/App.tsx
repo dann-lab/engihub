@@ -33,6 +33,8 @@ const NotesPage = lazy(() => import('./pages/NotesPage'));
 const CbtPage = lazy(() => import('./pages/CbtPage'));
 const CoursesPage = lazy(() => import('./pages/CoursesPage'));
 const SiwesPage = lazy(() => import('./pages/SiwesPage'));
+const GpaPage = lazy(() => import('./pages/GpaPage').then((m) => ({ default: m.GpaPage })));
+const PlayPage = lazy(() => import('./pages/PlayPage').then((m) => ({ default: m.PlayPage })));
 
 const AboutPage = lazy(() => import('./pages/AboutPage').then((m) => ({ default: m.AboutPage })));
 const ResourcesPage = lazy(() => import('./pages/ResourcesPage').then((m) => ({ default: m.ResourcesPage })));
@@ -215,6 +217,22 @@ function AnimatedRoutes() {
                   element={
                     <RequireAuth>
                       <SiwesPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/gpa"
+                  element={
+                    <RequireAuth>
+                      <GpaPage />
+                    </RequireAuth>
+                  }
+                />
+                <Route
+                  path="/play"
+                  element={
+                    <RequireAuth>
+                      <PlayPage />
                     </RequireAuth>
                   }
                 />

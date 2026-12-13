@@ -4,7 +4,7 @@ export type ReputationTier = 'Rookie' | 'Builder' | 'Engineer' | 'Chief';
 
 export type ConnectorTier = 'None' | 'Connector I' | 'Connector II' | 'Chief Connector';
 
-export type TutorMode = 'new' | 'exam' | 'deep' | 'reallife';
+export type TutorMode = 'new' | 'exam' | 'deep' | 'socratic' | 'reallife' | 'checkwork';
 
 export interface SiwesStudentProfile {
   discipline: string;

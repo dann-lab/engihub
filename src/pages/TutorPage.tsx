@@ -16,13 +16,20 @@ import {
   BookOpen,
   BookmarkPlus,
   Bot,
+  CheckCircle2,
   ChevronRight,
   Compass,
+  FileImage,
   Flag,
   GraduationCap,
+  HelpCircle,
   Layers,
   Loader2,
   MessageSquarePlus,
+   Mic,
+  MicOff,
+  Pause,
+  Play,
   Search,
   Send,
   Share2,
@@ -30,6 +37,9 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Volume2,
+  Wand2,
+  X,
   Zap,
 } from 'lucide-react';
 import { db } from '../lib/firebase';
@@ -61,10 +71,22 @@ const MODE_OPTIONS: { id: TutorMode; label: string; hint: string; icon: React.Re
     icon: <Layers className="w-3.5 h-3.5" />,
   },
   {
+    id: 'socratic',
+    label: 'Socratic guide',
+    hint: 'Guides you with questions instead of giving answers',
+    icon: <HelpCircle className="w-3.5 h-3.5" />,
+  },
+  {
     id: 'reallife',
     label: 'Real-life example',
     hint: 'NEPA grid, generators, roads, refineries & telecoms',
     icon: <Compass className="w-3.5 h-3.5" />,
+  },
+  {
+    id: 'checkwork',
+    label: 'Check my working',
+    hint: 'Paste your solution or upload photo to find mistakes',
+    icon: <CheckCircle2 className="w-3.5 h-3.5" />,
   },
 ];
 
@@ -114,6 +136,20 @@ export default function TutorPage() {
   const [reportReason, setReportReason] = useState('');
   const [submittingReport, setSubmittingReport] = useState(false);
 
+  // Vision / photo attachment
+  const [attachedImage, setAttachedImage] = useState<{ base64: string; mimeType: string; name: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Speech-to-Text (STT) mic state
+  const [isRecording, setIsRecording] = useState(false);
+
+  // Text-to-Speech (TTS) speech synthesis state
+  const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [speakingPaused, setSpeakingPaused] = useState(false);
+
+  // Voice Mode modal state
+  const [voiceModeOpen, setVoiceModeOpen] = useState(false);
+
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -125,7 +161,6 @@ export default function TutorPage() {
     }
   }, [profile]);
 
-  // Prefill from ?topic=... query parameter (e.g. from Courses page)
   useEffect(() => {
     const topicParam = searchParams.get('topic');
     const courseParam = searchParams.get('course');
@@ -135,7 +170,6 @@ export default function TutorPage() {
     }
   }, [searchParams]);
 
-  // Load saved tutor sessions from Firestore (with offline cache)
   useEffect(() => {
     if (!firebaseUser) {
       setSessions([]);
@@ -162,6 +196,12 @@ export default function TutorPage() {
       (snap) => {
         const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TutorSession, 'id'>) }));
         setSessions(list);
+        if (list.length > 0 && !activeSessionId) {
+          setActiveSessionId(list[0].id);
+          setMessages(list[0].messages || []);
+          setCourseCode(list[0].courseCode || 'GET 201');
+          setMode(list[0].mode || 'new');
+        }
         try {
           localStorage.setItem(`${LOCAL_SESSIONS_KEY}_${firebaseUser.uid}`, JSON.stringify(list.slice(0, 25)));
         } catch {
@@ -169,7 +209,7 @@ export default function TutorPage() {
         }
       },
       () => {
-        // Fallback silently to cached sessions if offline
+        // stay on cache
       }
     );
 
@@ -185,93 +225,202 @@ export default function TutorPage() {
     sessions.forEach((s) => {
       if (s.courseCode) set.add(s.courseCode.toUpperCase());
     });
-    return Array.from(set).sort();
+    return Array.from(set);
   }, [sessions]);
 
   const filteredSessions = useMemo(() => {
-    return sessions.filter((s) => {
-      if (courseFilter !== 'ALL' && s.courseCode.toUpperCase() !== courseFilter) return false;
-      if (sessionSearch.trim()) {
-        const needle = sessionSearch.toLowerCase();
-        return (
-          s.title.toLowerCase().includes(needle) ||
-          s.courseCode.toLowerCase().includes(needle)
-        );
-      }
-      return true;
-    });
-  }, [sessions, sessionSearch, courseFilter]);
+    let list = sessions;
+    if (courseFilter !== 'ALL') {
+      list = list.filter((s) => s.courseCode.toUpperCase() === courseFilter);
+    }
+    if (!sessionSearch.trim()) return list;
+    const needle = sessionSearch.toLowerCase();
+    return list.filter(
+      (s) =>
+        s.title.toLowerCase().includes(needle) ||
+        s.courseCode.toLowerCase().includes(needle)
+    );
+  }, [sessions, courseFilter, sessionSearch]);
 
   const startNewSession = () => {
-    if (isStreaming) {
-      abortRef.current?.abort();
-      setIsStreaming(false);
-    }
     setActiveSessionId(null);
     setMessages([]);
+    setAttachedImage(null);
+    setInput('');
   };
 
-  const openSession = (session: TutorSession) => {
-    if (isStreaming) {
-      abortRef.current?.abort();
-      setIsStreaming(false);
-    }
-    setActiveSessionId(session.id);
-    setMessages(session.messages || []);
-    setCourseCode(session.courseCode || 'GET 201');
-    setMode(session.mode || 'new');
+  const openSession = (s: TutorSession) => {
+    setActiveSessionId(s.id);
+    setMessages(s.messages || []);
+    setCourseCode(s.courseCode || 'GET 201');
+    setMode(s.mode || 'new');
+    setAttachedImage(null);
   };
 
-  const handleDeleteSession = async (sessionId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    try {
-      await deleteDoc(doc(db, 'tutorSessions', sessionId));
-      if (activeSessionId === sessionId) {
-        setActiveSessionId(null);
-        setMessages([]);
-      }
-      addToast('Study chat deleted.', 'info');
-    } catch {
-      addToast('Could not delete chat right now.', 'error');
-    }
-  };
-
-  const persistSession = async (
-    sid: string,
-    updatedMessages: TutorMessage[],
-    titleText: string
-  ) => {
+  const persistSession = async (sid: string, finalMessages: TutorMessage[], promptText: string) => {
     if (!firebaseUser) return;
     const now = new Date().toISOString();
-    const existing = sessions.find((s) => s.id === sid);
-    const payload: Omit<TutorSession, 'id'> = {
+    const title = promptText.slice(0, 50) || `${courseCode} Study Session`;
+    const sessionData: Omit<TutorSession, 'id'> = {
       uid: firebaseUser.uid,
-      title: existing?.title || titleText.slice(0, 90),
-      courseCode: courseCode.trim().toUpperCase() || 'GENERAL',
+      title,
+      courseCode: courseCode.toUpperCase() || 'GENERAL',
       discipline: department,
       level,
       mode,
-      messages: updatedMessages.slice(-60),
-      createdAt: existing?.createdAt || now,
+      messages: finalMessages,
+      createdAt: activeSessionId ? sessions.find((s) => s.id === sid)?.createdAt || now : now,
       updatedAt: now,
     };
+
     try {
-      await setDoc(doc(db, 'tutorSessions', sid), payload, { merge: true });
+      await setDoc(doc(db, 'tutorSessions', sid), sessionData, { merge: true });
     } catch {
-      // non-blocking save
+      // offline cache fallback
     }
   };
 
-  const sendMessage = async (
-    promptText: string,
-    quickAction: string = '',
-    overrideMode?: TutorMode
-  ) => {
-    const cleanPrompt = promptText.trim();
-    if (!cleanPrompt || isStreaming) return;
+  const handleDeleteSession = async (sid: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await deleteDoc(doc(db, 'tutorSessions', sid));
+      setSessions((prev) => prev.filter((s) => s.id !== sid));
+      if (activeSessionId === sid) {
+        startNewSession();
+      }
+      addToast('Chat session deleted.', 'info');
+    } catch {
+      addToast('Could not delete session.', 'error');
+    }
+  };
+
+  const handleImageAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      addToast('Image is too large (max 5 MB).', 'error');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64 = String(reader.result || '');
+      setAttachedImage({ base64, mimeType: file.type || 'image/jpeg', name: file.name });
+      addToast('Photo attached for Engi vision analysis.', 'success');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const toggleSpeechRecognition = () => {
+    const SpeechRecognitionAPI =
+      (window as Window & { SpeechRecognition?: any; webkitSpeechRecognition?: any }).SpeechRecognition ||
+      (window as Window & { SpeechRecognition?: any; webkitSpeechRecognition?: any }).webkitSpeechRecognition;
+
+    if (!SpeechRecognitionAPI) {
+      addToast('Voice input is not supported in this browser. Use Chrome or Edge.', 'warning');
+      return;
+    }
+
+    if (isRecording) {
+      setIsRecording(false);
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRecognitionAPI();
+      recognition.lang = 'en-NG';
+      recognition.interimResults = true;
+      recognition.maxAlternatives = 1;
+
+      recognition.onstart = () => {
+        setIsRecording(true);
+        addToast('Listening in Nigerian English / Pidgin...', 'info');
+      };
+
+      recognition.onresult = (event: any) => {
+        const transcript = event.results[0][0].transcript;
+        setInput(transcript);
+      };
+
+      recognition.onerror = () => {
+        setIsRecording(false);
+        addToast('Microphone error or permission denied.', 'error');
+      };
+
+      recognition.onend = () => {
+        setIsRecording(false);
+      };
+
+      recognition.start();
+    } catch {
+      setIsRecording(false);
+      addToast('Could not start microphone.', 'error');
+    }
+  };
+
+  const handleTextToSpeech = (msg: TutorMessage) => {
+    if (!('speechSynthesis' in window)) {
+      addToast('Text-to-speech is not supported in this browser.', 'warning');
+      return;
+    }
+
+    const synth = window.speechSynthesis;
+
+    if (speakingMsgId === msg.id) {
+      if (synth.speaking) {
+        if (speakingPaused) {
+          synth.resume();
+          setSpeakingPaused(false);
+          return;
+        } else {
+          synth.pause();
+          setSpeakingPaused(true);
+          return;
+        }
+      }
+    }
+
+    synth.cancel();
+    setSpeakingMsgId(msg.id);
+    setSpeakingPaused(false);
+
+    // Clean up markdown / KaTeX symbols for natural speech reading
+    const cleanText = msg.content
+      .replace(/```[\s\S]*?```/g, ' code block ')
+      .replace(/\$\$[\s\S]*?\$\$/g, ' formula ')
+      .replace(/\$[^$]+\$/g, ' term ')
+      .replace(/#{1,6}\s+/g, '')
+      .replace(/[*_`]/g, '')
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1');
+
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.rate = 1.0;
+    utterance.pitch = 1.0;
+
+    const voices = synth.getVoices();
+    const ngVoice = voices.find((v) => v.lang.includes('en-NG') || v.lang.includes('en-GB'));
+    if (ngVoice) utterance.voice = ngVoice;
+
+    utterance.onend = () => {
+      setSpeakingMsgId(null);
+      setSpeakingPaused(false);
+    };
+    utterance.onerror = () => {
+      setSpeakingMsgId(null);
+      setSpeakingPaused(false);
+    };
+
+    synth.speak(utterance);
+  };
+
+  const sendMessage = async (promptOverride?: string, quickAction?: string, overrideMode?: TutorMode) => {
+    const cleanPrompt = (promptOverride ?? input).trim();
+    if (!cleanPrompt && !attachedImage) {
+      addToast('Ask Engi a question or attach a photo/working.', 'warning');
+      return;
+    }
 
     if (!firebaseUser) {
-      addToast('Sign in to your NIGINE account to study with Engi.', 'warning');
+      addToast('Sign in to your NIGINE account to talk to Engi.', 'warning');
       navigate('/login');
       return;
     }
@@ -284,7 +433,7 @@ export default function TutorPage() {
     const userMsg: TutorMessage = {
       id: `m_u_${Date.now()}`,
       role: 'user',
-      content: cleanPrompt,
+      content: cleanPrompt + (attachedImage ? ` [Attached Photo: ${attachedImage.name}]` : ''),
       mode: activeMode,
       createdAt: now,
     };
@@ -306,6 +455,8 @@ export default function TutorPage() {
     const nextMessages = [...messages, userMsg, placeholderAssistant];
     setMessages(nextMessages);
     setInput('');
+    const currentImg = attachedImage;
+    setAttachedImage(null);
     setIsStreaming(true);
 
     const controller = new AbortController();
@@ -318,7 +469,9 @@ export default function TutorPage() {
         {
           message: cleanPrompt,
           history: priorHistory,
-          quickAction,
+          quickAction: quickAction || '',
+          fileBase64: currentImg?.base64 || '',
+          mimeType: currentImg?.mimeType || '',
           context: {
             department,
             level,
@@ -341,7 +494,7 @@ export default function TutorPage() {
           : m
       );
       setMessages(finalMessages);
-      await persistSession(sid, finalMessages, cleanPrompt);
+      await persistSession(sid, finalMessages, cleanPrompt || 'Photo calculation check');
 
       await recordStudyActivity({
         uid: firebaseUser.uid,
@@ -356,7 +509,7 @@ export default function TutorPage() {
           m.id === assistantMsgId ? { ...m, content: accumulated || '_Stopped._' } : m
         );
         setMessages(partial);
-        if (accumulated) await persistSession(sid, partial, cleanPrompt);
+        if (accumulated) await persistSession(sid, partial, cleanPrompt || 'Photo check');
       } else {
         const errMsg = err instanceof Error ? err.message : 'Unable to reach Engi right now.';
         addToast(errMsg, 'error');
@@ -482,7 +635,7 @@ export default function TutorPage() {
           <div>
             <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-signal-600 dark:text-signal-400">
               <Bot className="w-4 h-4" />
-              <span>Engi AI Tutor · KaTeX + Worked SI Units</span>
+              <span>Engi AI Tutor · Voice, Vision &amp; Verified SI Units</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-display font-bold text-ink-900 dark:text-paper-50 mt-1">
               Ask any engineering topic
@@ -490,6 +643,14 @@ export default function TutorPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setVoiceModeOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-signal-500/10 text-signal-600 dark:text-signal-400 border border-signal-500/30 hover:bg-signal-500 hover:text-white transition-colors"
+            >
+              <Volume2 className="w-3.5 h-3.5" />
+              <span>Voice Mode Orb</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowContextPanel((v) => !v)}
@@ -572,7 +733,7 @@ export default function TutorPage() {
         )}
 
         {/* Mode Selector */}
-        <div className="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-2">
+        <div className="mt-4 grid grid-cols-2 lg:grid-cols-6 gap-2">
           {MODE_OPTIONS.map((m) => {
             const active = mode === m.id;
             return (
@@ -580,7 +741,7 @@ export default function TutorPage() {
                 key={m.id}
                 type="button"
                 onClick={() => setMode(m.id)}
-                className={`text-left p-3 rounded-xl border transition-all ${
+                className={`text-left p-2.5 rounded-xl border transition-all ${
                   active
                     ? 'border-signal-500 bg-signal-500/10 text-ink-900 dark:text-paper-50'
                     : 'border-ink-900/10 dark:border-paper-100/10 bg-white dark:bg-ink-900/60 text-ink-700 dark:text-paper-300 hover:border-ink-900/25 dark:hover:border-paper-100/25'
@@ -592,7 +753,7 @@ export default function TutorPage() {
                   </span>
                   <span>{m.label}</span>
                 </div>
-                <p className="text-[11px] text-ink-500 dark:text-paper-400 mt-1 line-clamp-1">
+                <p className="text-[10px] text-ink-500 dark:text-paper-400 mt-1 line-clamp-1">
                   {m.hint}
                 </p>
               </button>
@@ -715,7 +876,7 @@ export default function TutorPage() {
                     Hi {profile?.fullName?.split(' ')[0] || 'Engineer'}, what are we tackling today?
                   </h2>
                   <p className="text-sm text-ink-600 dark:text-paper-300 mt-1.5">
-                    Engi renders KaTeX equations, shows SI units at every step, draws clean circuit and free-body SVG diagrams, and tells you plainly if something needs a datasheet or code check.
+                    Engi renders KaTeX equations, shows SI units at every step, analyzes uploaded calculation photos, and speaks answers aloud with voice synthesis.
                   </p>
 
                   {!firebaseUser && (
@@ -756,6 +917,7 @@ export default function TutorPage() {
                 messages.map((msg, index) => {
                   const isLastAssistant =
                     msg.role === 'assistant' && index === messages.length - 1;
+                  const isSpeaking = speakingMsgId === msg.id;
                   return (
                     <div
                       key={msg.id}
@@ -776,7 +938,28 @@ export default function TutorPage() {
                               <Sparkles className="w-3.5 h-3.5" />
                               Engi · {MODE_OPTIONS.find((m) => m.id === msg.mode)?.label || 'Tutor'}
                             </span>
-                            <span>{courseCode}</span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => handleTextToSpeech(msg)}
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold transition-colors ${
+                                  isSpeaking
+                                    ? 'bg-signal-500 text-white'
+                                    : 'bg-signal-500/10 text-signal-600 dark:text-signal-400 hover:bg-signal-500 hover:text-white'
+                                }`}
+                              >
+                                {isSpeaking && !speakingPaused ? (
+                                  <>
+                                    <Pause className="w-3 h-3" /> Pause
+                                  </>
+                                ) : (
+                                  <>
+                                    <Volume2 className="w-3 h-3" /> Read aloud
+                                  </>
+                                )}
+                              </button>
+                              <span>{courseCode}</span>
+                            </div>
                           </div>
                         )}
 
@@ -875,6 +1058,24 @@ export default function TutorPage() {
               <div ref={bottomRef} />
             </div>
 
+            {/* Attached Photo Preview Banner */}
+            {attachedImage && (
+              <div className="px-4 py-2 bg-signal-500/10 border-t border-ink-900/10 dark:border-paper-100/10 flex items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 truncate text-ink-900 dark:text-paper-100">
+                  <FileImage className="w-4 h-4 text-signal-500 shrink-0" />
+                  <span className="font-mono truncate">{attachedImage.name}</span>
+                  <span className="text-ink-500">attached for Engi vision review</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAttachedImage(null)}
+                  className="p-1 rounded-md text-ink-500 hover:text-red-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {/* Prompt Input Footer */}
             <form
               onSubmit={(e) => {
@@ -884,19 +1085,47 @@ export default function TutorPage() {
               className="p-3 sm:p-4 border-t border-ink-900/10 dark:border-paper-100/10 bg-paper-50/70 dark:bg-ink-950/60"
             >
               <div className="flex items-end gap-2">
-                <textarea
-                  rows={2}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      sendMessage(input);
-                    }
-                  }}
-                  placeholder={`Ask Engi about ${courseCode || 'any engineering topic'}... (Shift+Enter for new line)`}
-                  className="flex-1 resize-none rounded-xl border border-ink-900/15 dark:border-paper-100/15 bg-white dark:bg-ink-900 px-3.5 py-2.5 text-sm text-ink-900 dark:text-paper-50 focus:outline-none focus:border-signal-500"
-                />
+                <div className="flex-1 flex items-end gap-1.5 rounded-xl border border-ink-900/15 dark:border-paper-100/15 bg-white dark:bg-ink-900 px-3 py-2">
+                  <textarea
+                    rows={2}
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        sendMessage(input);
+                      }
+                    }}
+                    placeholder={`Ask Engi about ${courseCode || 'any engineering topic'} or paste working...`}
+                    className="flex-1 resize-none bg-transparent text-sm text-ink-900 dark:text-paper-50 focus:outline-none"
+                  />
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleImageAttach}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    title="Attach photo of problem or calculation"
+                    className="p-2 rounded-lg text-ink-500 hover:text-signal-600 dark:hover:text-signal-400 transition-colors"
+                  >
+                    <FileImage className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleSpeechRecognition}
+                    title="Speak your question (Voice input)"
+                    className={`p-2 rounded-lg transition-colors ${
+                      isRecording ? 'bg-red-500 text-white animate-pulse' : 'text-ink-500 hover:text-signal-600 dark:hover:text-signal-400'
+                    }`}
+                  >
+                    {isRecording ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  </button>
+                </div>
+
                 {isStreaming ? (
                   <button
                     type="button"
@@ -909,7 +1138,7 @@ export default function TutorPage() {
                 ) : (
                   <button
                     type="submit"
-                    disabled={!input.trim()}
+                    disabled={!input.trim() && !attachedImage}
                     className="shrink-0 h-11 px-4 rounded-xl bg-signal-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-signal-600 disabled:opacity-40 transition-colors"
                   >
                     <Send className="w-3.5 h-3.5" />
@@ -924,6 +1153,61 @@ export default function TutorPage() {
           </section>
         </div>
       </div>
+
+      {/* Voice Mode Hands-Free Orb Modal */}
+      {voiceModeOpen && (
+        <div className="fixed inset-0 z-[110] bg-ink-950/85 backdrop-blur-md flex flex-col items-center justify-center p-6 text-center text-white">
+          <button
+            type="button"
+            onClick={() => setVoiceModeOpen(false)}
+            className="absolute top-6 right-6 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white"
+          >
+            <X className="w-5 h-5" />
+          </button>
+
+          <div className="max-w-md w-full space-y-8">
+            <div className="space-y-2">
+              <span className="font-mono text-xs uppercase tracking-[0.2em] text-signal-400">
+                Engi Voice Mode · Hands-Free
+              </span>
+              <h2 className="text-2xl font-display font-bold">Ask Engi out loud</h2>
+              <p className="text-xs text-slate-300">
+                Click the microphone to speak your engineering question. Engi will explain step by step.
+              </p>
+            </div>
+
+            {/* Pulsing Orb */}
+            <div className="relative w-36 h-36 mx-auto flex items-center justify-center">
+              <div className="absolute inset-0 rounded-full bg-signal-500/30 animate-ping" />
+              <div className="absolute -inset-4 rounded-full bg-signal-600/20 animate-pulse" />
+              <div className="relative w-28 h-28 rounded-full bg-gradient-to-tr from-signal-600 to-amber-500 shadow-2xl flex items-center justify-center text-white">
+                <Mic className="w-10 h-10 animate-bounce" />
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={toggleSpeechRecognition}
+                className={`w-full py-3.5 px-6 rounded-xl font-semibold text-sm shadow-lg transition-all ${
+                  isRecording
+                    ? 'bg-red-600 hover:bg-red-700 text-white animate-pulse'
+                    : 'bg-signal-500 hover:bg-signal-600 text-white'
+                }`}
+              >
+                {isRecording ? 'Listening... Speak now' : 'Tap to Speak (Mic)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setVoiceModeOpen(false)}
+                className="text-xs text-slate-400 hover:text-white"
+              >
+                Return to chat workspace
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Report Wrong Answer Modal */}
       {reportingMsg && (
