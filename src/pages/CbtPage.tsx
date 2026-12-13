@@ -1272,7 +1272,7 @@ export default function CbtPage() {
                     onChange={(e) => setGenCount(Number(e.target.value))}
                     className="w-full px-2.5 py-2 text-sm rounded-lg border border-ink-900/15 dark:border-paper-100/15 bg-paper-50 dark:bg-ink-950"
                   >
-                    {[3, 5, 8, 10, 15, 20].map((n) => (
+                    {[5, 10, 15, 20, 30, 50].map((n) => (
                       <option key={n} value={n}>
                         {n} Qs
                       </option>
@@ -1302,7 +1302,7 @@ export default function CbtPage() {
                     onChange={(e) => setGenTimeMinutes(Number(e.target.value))}
                     className="w-full px-2.5 py-2 text-sm rounded-lg border border-ink-900/15 dark:border-paper-100/15 bg-paper-50 dark:bg-ink-950"
                   >
-                    {[5, 10, 15, 20, 30, 45].map((m) => (
+                    {[5, 10, 15, 20, 30, 45, 60].map((m) => (
                       <option key={m} value={m}>
                         {m} min
                       </option>

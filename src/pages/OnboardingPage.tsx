@@ -468,6 +468,23 @@ export function OnboardingPage() {
                     );
                   })}
                 </div>
+                <div className="pt-1 flex items-center justify-between text-xs">
+                  <span className="text-slate-500">School not listed?</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const custom = prompt('Enter your unlisted university or polytechnic name:');
+                      if (custom && custom.trim()) {
+                        setUniversity(custom.trim());
+                        setUniQuery(custom.trim());
+                        toast('Custom institution added.', 'success');
+                      }
+                    }}
+                    className="font-semibold text-[#E85D04] hover:underline"
+                  >
+                    + Add unlisted school
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

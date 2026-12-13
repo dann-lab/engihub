@@ -19,8 +19,8 @@ export async function handleCbtGenerate(req: ParsedApiRequest): Promise<CoreResp
   const sourceText = typeof body.sourceText === 'string' ? body.sourceText : '';
   const excludeQuestions = Array.isArray(body.excludeQuestions) ? body.excludeQuestions : [];
 
-  // Hard cap at 10 questions per serverless request to stay well within Vercel/Netlify timeouts
-  const safeCount = Math.min(Math.max(Math.floor(count), 1), 10);
+  // Hard cap at 25 questions per request with high token limit
+  const safeCount = Math.min(Math.max(Math.floor(count), 1), 25);
   const allowedTypes = rawTypes.length
     ? rawTypes.map((t) => String(t).slice(0, 20))
     : ['mcq'];
@@ -29,7 +29,7 @@ export async function handleCbtGenerate(req: ParsedApiRequest): Promise<CoreResp
     .map((q) => `- ${String(q).slice(0, 140)}`)
     .join('\n');
 
-  const prompt = `Generate ${safeCount + 2} rigorous Nigerian university engineering CBT questions.
+  const prompt = `Generate ${safeCount + 4} rigorous Nigerian university engineering CBT questions.
 Course: ${course.slice(0, 100)}
 Topic: ${topic.slice(0, 200)}
 Difficulty: ${difficulty.slice(0, 20)}
@@ -81,6 +81,8 @@ Strict quality requirements:
         config: {
           responseMimeType: 'application/json',
           responseSchema: schema,
+          maxOutputTokens: 8192,
+          temperature: 0.2,
         },
       },
       { preferPro: true }

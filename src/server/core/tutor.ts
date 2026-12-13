@@ -83,7 +83,11 @@ export async function handleTutor(req: ParsedApiRequest): Promise<CoreResponse> 
     ai,
     {
       contents: { parts },
-      config: { systemInstruction: buildTutorSystem(context) },
+      config: {
+        systemInstruction: buildTutorSystem(context),
+        maxOutputTokens: 8192,
+        temperature: 0.2,
+      },
     },
     { preferPro: true }
   );

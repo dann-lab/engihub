@@ -138,6 +138,8 @@ ${textChunk ? fence(textChunk, 'UPLOADED NOTE CHUNK') : ''}`,
             'flashcards',
           ],
         },
+        maxOutputTokens: 8192,
+        temperature: 0.2,
       },
     },
     { preferPro: true }
