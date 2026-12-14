@@ -201,6 +201,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [emailVerifiedOverride, setEmailVerifiedOverride] = useState(false);
 
   const ensuredUidRef = useRef<string | null>(null);
+  const adminStarsSyncedUidRef = useRef<string | null>(null);
   const loggingOutRef = useRef(false);
   const docUnsubsRef = useRef<Array<() => void>>([]);
   const latestUidRef = useRef<string | null>(null);
@@ -246,6 +247,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setWasSignedInHintState(false);
 
         ensuredUidRef.current = null;
+        adminStarsSyncedUidRef.current = null;
         latestUidRef.current = null;
         setFirebaseUser(null);
         setUserPrivate(null);
@@ -329,6 +331,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clearSessionHintCache();
         setWasSignedInHintState(false);
         ensuredUidRef.current = null;
+        adminStarsSyncedUidRef.current = null;
         latestUidRef.current = null;
         setFirebaseUser(null);
         setUserPrivate(null);
@@ -715,6 +718,58 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const needsOnboarding = Boolean(
     authStatus === 'signedIn' && firebaseUser && profileHydrated && !profile && !profileError
   );
+
+  // Ensure signed-in administrator holds at least 400 stars (Chief — highest reputation level)
+  useEffect(() => {
+    if (authStatus !== 'signedIn' || !firebaseUser || !isAdmin || !profile) return;
+    if (profile.uid !== firebaseUser.uid) return;
+
+    const currentStars = typeof profile.starsReceived === 'number' ? profile.starsReceived : 0;
+    const needsStarPromotion = currentStars < 400;
+    const needsRolePromotion = profile.role !== 'admin';
+    if (!needsStarPromotion && !needsRolePromotion) {
+      adminStarsSyncedUidRef.current = firebaseUser.uid;
+      return;
+    }
+    if (adminStarsSyncedUidRef.current === firebaseUser.uid) return;
+    adminStarsSyncedUidRef.current = firebaseUser.uid;
+
+    const now = new Date().toISOString();
+    const nextStars = Math.max(currentStars, 400);
+
+    void updateDoc(doc(db, 'profiles', firebaseUser.uid), {
+      starsReceived: nextStars,
+      role: 'admin',
+      updatedAt: now,
+    })
+      .then(() => {
+        setProfile((prev) => {
+          if (!prev || prev.uid !== firebaseUser.uid) return prev;
+          const next: StudentProfile = {
+            ...prev,
+            starsReceived: Math.max(prev.starsReceived ?? 0, 400),
+            role: 'admin',
+            updatedAt: now,
+          };
+          primeAuthorProfileCache(firebaseUser.uid, next);
+          writeCachedSessionHint(
+            firebaseUser.uid,
+            next as unknown as Record<string, unknown>,
+            userPrivate ? (userPrivate as unknown as Record<string, unknown>) : null
+          );
+          return next;
+        });
+      })
+      .catch((err) => {
+        adminStarsSyncedUidRef.current = null;
+        mapFirestoreStepError(
+          'firestore',
+          err,
+          'Could not promote admin star level.',
+          `profiles/${firebaseUser.uid}`
+        );
+      });
+  }, [authStatus, firebaseUser, isAdmin, profile, userPrivate]);
 
   const requireVerifiedEmail = useCallback(
     (actionLabel: string) => {
