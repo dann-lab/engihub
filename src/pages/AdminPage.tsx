@@ -730,11 +730,11 @@ export function AdminPage() {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 pb-24 lg:pb-10 space-y-6 sm:space-y-8">
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <Breadcrumbs items={[{ label: 'Admin CMS & Moderation' }]} />
-          <h1 className="font-display font-extrabold text-3xl text-slate-950 dark:text-white">
+          <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-slate-950 dark:text-white">
             NIGINE Admin Console
           </h1>
           <p className="text-sm text-slate-500 mt-1">
@@ -743,7 +743,7 @@ export function AdminPage() {
         </div>
         <Link
           to="/status"
-          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:border-signal-500 hover:text-signal-600 dark:hover:text-signal-400 transition-colors"
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:border-signal-500 hover:text-signal-600 dark:hover:text-signal-400 transition-colors shrink-0"
         >
           <Activity className="w-4 h-4 text-signal-600 dark:text-signal-400" />
           System Status
@@ -751,7 +751,7 @@ export function AdminPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3 text-xs font-semibold">
+      <div className="flex items-center gap-2 overflow-x-auto sm:flex-wrap border-b border-slate-200 dark:border-slate-800 pb-3 text-xs font-semibold">
         {[
           { id: 'cms', label: `Content CMS (${cmsList.length})`, icon: FileText },
           { id: 'tickets', label: `Help Desk (${helpTickets.filter((t) => t.status === 'open').length} open)`, icon: LifeBuoy },
@@ -771,13 +771,13 @@ export function AdminPage() {
               key={t.id}
               type="button"
               onClick={() => setTab(t.id as typeof tab)}
-              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg transition-colors ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg whitespace-nowrap shrink-0 transition-colors ${
                 tab === t.id
                   ? 'bg-[#E85D04] text-white'
                   : 'bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
               }`}
             >
-              <Icon className="w-4 h-4" /> {t.label}
+              <Icon className="w-4 h-4 shrink-0" /> {t.label}
             </button>
           );
         })}
@@ -1795,9 +1795,9 @@ export function AdminPage() {
             </p>
           ) : (
             eventRequests.map((req: any) => (
-              <div key={req.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-xs font-mono">
+              <div key={req.id} className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1 min-w-0 break-words">
+                  <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
                     <span className="text-[#E85D04] font-bold">{req.category}</span>
                     <span>· {req.university}</span>
                     <span className={`px-2 py-0.5 rounded font-semibold text-[10px] ${
@@ -1820,18 +1820,18 @@ export function AdminPage() {
                   </p>
                 </div>
                 {req.status === 'pending' && (
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => void handleEventRequestDecision(req, true)}
-                      className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                      className="flex-1 sm:flex-initial justify-center px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
                     >
                       Approve & Publish
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleEventRequestDecision(req, false)}
-                      className="px-3.5 py-2 rounded-xl border border-rose-500/40 text-rose-600 hover:bg-rose-500/10 text-xs font-semibold"
+                      className="flex-1 sm:flex-initial justify-center px-3.5 py-2 rounded-xl border border-rose-500/40 text-rose-600 hover:bg-rose-500/10 text-xs font-semibold"
                     >
                       Reject
                     </button>
@@ -1872,10 +1872,10 @@ export function AdminPage() {
                 return (
                   <div
                     key={req.uid}
-                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 space-y-3"
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-4 sm:p-5 space-y-3"
                   >
                     <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
-                      <div className="space-y-1">
+                      <div className="space-y-1 min-w-0 break-words">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-display font-bold text-base text-slate-950 dark:text-white">
                             {req.fullName}
@@ -1893,7 +1893,7 @@ export function AdminPage() {
                             {req.status.toUpperCase()}
                           </span>
                         </div>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-500 break-all sm:break-normal">
                           {req.email}
                           {req.university ? ` · ${req.university}` : ''} · Requested {formatRelativeTime(req.createdAt)}
                         </p>
@@ -1910,7 +1910,7 @@ export function AdminPage() {
                       </div>
 
                       {req.status === 'pending' ? (
-                        <div className="flex flex-col items-stretch sm:items-end gap-2 shrink-0 min-w-[240px]">
+                        <div className="flex flex-col items-stretch sm:items-end gap-2 w-full md:w-auto md:min-w-[260px] shrink-0">
                           <input
                             type="text"
                             maxLength={300}
@@ -1921,14 +1921,14 @@ export function AdminPage() {
                             placeholder="Optional note if declining..."
                             className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 text-xs"
                           />
-                          <div className="flex items-center gap-2 flex-wrap justify-end">
+                          <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto sm:justify-end">
                             {isConfirming ? (
                               <>
                                 <button
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => void handleDeletionDecision(req, true)}
-                                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
+                                  className="flex-1 sm:flex-initial justify-center px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
                                 >
                                   {isBusy ? 'Deleting...' : 'Confirm Permanent Delete'}
                                 </button>
@@ -1936,7 +1936,7 @@ export function AdminPage() {
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => setConfirmApproveUid(null)}
-                                  className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
+                                  className="flex-1 sm:flex-initial justify-center px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-600 dark:text-slate-300"
                                 >
                                   Cancel
                                 </button>
@@ -1947,7 +1947,7 @@ export function AdminPage() {
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => setConfirmApproveUid(req.uid)}
-                                  className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
+                                  className="flex-1 sm:flex-initial justify-center px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
                                 >
                                   Approve & Delete Profile
                                 </button>
@@ -1955,7 +1955,7 @@ export function AdminPage() {
                                   type="button"
                                   disabled={isBusy}
                                   onClick={() => void handleDeletionDecision(req, false)}
-                                  className="px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold disabled:opacity-50"
+                                  className="flex-1 sm:flex-initial justify-center px-3.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold disabled:opacity-50"
                                 >
                                   Reject
                                 </button>

@@ -223,9 +223,9 @@ export function Navbar() {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -12 }}
             transition={{ duration: 0.2 }}
-            className="lg:hidden fixed inset-x-0 top-16 z-40 border-b border-slate-200 dark:border-slate-800 bg-[#F7F6F2] dark:bg-[#0D1117] px-5 py-6 shadow-xl"
+            className="lg:hidden fixed inset-x-0 top-16 z-40 max-h-[calc(100dvh-4rem)] overflow-y-auto border-b border-slate-200 dark:border-slate-800 bg-[#F7F6F2] dark:bg-[#0D1117] px-4 sm:px-5 py-5 pb-8 shadow-xl"
           >
-            <nav aria-label="Mobile navigation" className="flex flex-col gap-1 max-h-[72vh] overflow-y-auto">
+            <nav aria-label="Mobile navigation" className="flex flex-col gap-1">
               {[...NAV_LINKS, ...EXTRA_MOBILE_LINKS].map((item) => (
                 <NavLink
                   key={item.to}
@@ -241,34 +241,48 @@ export function Navbar() {
                   {item.label}
                 </NavLink>
               ))}
+              {isSignedIn && profile && (
+                <NavLink
+                  to="/settings"
+                  className={({ isActive }) =>
+                    `px-3 py-2.5 rounded-lg text-sm font-display font-semibold transition-colors ${
+                      isActive
+                        ? 'bg-[#E85D04]/10 text-[#E85D04]'
+                        : 'text-slate-900 dark:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-800/70'
+                    }`
+                  }
+                >
+                  Profile Settings
+                </NavLink>
+              )}
               {isAdmin && (
                 <NavLink
                   to="/admin"
-                  className="px-3 py-3 rounded-lg text-base font-display font-semibold text-slate-900 dark:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
+                  className="px-3 py-2.5 rounded-lg text-sm font-display font-semibold text-slate-900 dark:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-800/70"
                 >
                   Admin Console
                 </NavLink>
               )}
-              <div className="pt-4 mt-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-3">
+              <div className="pt-4 mt-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2.5">
                 {isSignedIn && profile ? (
                   <>
                     <Link
                       to={`/u/${profile.username}`}
-                      className="flex-1 inline-flex items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2.5 text-sm font-medium text-slate-900 dark:text-white"
+                      className="flex-1 min-w-0 inline-flex items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2.5 text-sm font-medium text-slate-900 dark:text-white"
                     >
                       <Avatar src={profile.avatarUrl} name={profile.fullName} size="xs" />
-                      <span>@{profile.username}</span>
+                      <span className="truncate">@{profile.username}</span>
                     </Link>
                     <Link
                       to="/settings"
                       aria-label="Profile settings"
-                      className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:text-[#E85D04]"
+                      className="shrink-0 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:text-[#E85D04]"
                     >
                       <Settings className="w-5 h-5" />
                     </Link>
                     <Link
                       to="/community/notifications"
-                      className="relative p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200"
+                      className="relative shrink-0 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200"
                     >
                       <Bell className="w-5 h-5" />
                       {unreadCount > 0 && (

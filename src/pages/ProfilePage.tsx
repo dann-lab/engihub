@@ -607,8 +607,8 @@ export function ProfilePage() {
 
       {/* Profile Header */}
       <div className="px-4 sm:px-6 pb-5 border-b border-slate-200 dark:border-slate-800">
-        <div className="flex items-end justify-between -mt-12 mb-4 gap-3">
-          <div className="relative">
+        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between -mt-10 sm:-mt-12 mb-4 gap-3">
+          <div className="relative self-start">
             <Avatar
               src={viewedProfile.avatarUrl}
               name={viewedProfile.fullName}
@@ -627,7 +627,7 @@ export function ProfilePage() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => void openQrModal()}
@@ -662,7 +662,7 @@ export function ProfilePage() {
                     await logout();
                   }}
                   aria-label="Sign out"
-                  className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-rose-500"
+                  className="p-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-500 hover:text-rose-500 ml-auto sm:ml-0"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -708,12 +708,12 @@ export function ProfilePage() {
           </div>
         </div>
 
-        <div className="space-y-2.5">
-          <div>
-            <h1 className="font-display font-extrabold text-2xl text-slate-950 dark:text-white inline-flex items-center gap-1.5">
-              {viewedProfile.fullName}
+        <div className="space-y-2.5 min-w-0">
+          <div className="min-w-0">
+            <h1 className="font-display font-extrabold text-xl sm:text-2xl text-slate-950 dark:text-white flex flex-wrap items-center gap-1.5 break-words">
+              <span>{viewedProfile.fullName}</span>
               {viewedProfile.verifiedStudent && (
-                <BadgeCheck className="w-5 h-5 text-emerald-500" aria-label="Verified student" />
+                <BadgeCheck className="w-5 h-5 text-emerald-500 shrink-0" aria-label="Verified student" />
               )}
               {viewedProfile.username?.toLowerCase() === 'danielolorunlana' ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/15 text-amber-500 border border-amber-500/30">
@@ -725,7 +725,7 @@ export function ProfilePage() {
                 </span>
               ) : null}
             </h1>
-            <p className="font-mono text-xs text-slate-500">
+            <p className="font-mono text-xs text-slate-500 break-words mt-0.5">
               @{viewedProfile.username} · {viewedProfile.university} · {viewedProfile.discipline} · {viewedProfile.level}
             </p>
           </div>
@@ -788,9 +788,9 @@ export function ProfilePage() {
                 href={viewedProfile.website.startsWith('http') ? viewedProfile.website : `https://${viewedProfile.website}`}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[#E85D04] hover:underline"
+                className="inline-flex items-center gap-1 text-[#E85D04] hover:underline break-all"
               >
-                <Globe className="w-3.5 h-3.5" /> {viewedProfile.website.replace(/^https?:\/\//, '')}
+                <Globe className="w-3.5 h-3.5 shrink-0" /> {viewedProfile.website.replace(/^https?:\/\//, '')}
               </a>
             )}
             <span className="inline-flex items-center gap-1">
@@ -863,13 +863,13 @@ export function ProfilePage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-slate-200 dark:border-slate-800">
+      <div className="flex overflow-x-auto border-b border-slate-200 dark:border-slate-800">
         {(['posts', 'media', ...(isOwn ? (['settings'] as const) : [])] as const).map((t) => (
           <button
             key={t}
             type="button"
             onClick={() => selectTab(t)}
-            className={`flex-1 py-3 text-xs font-display font-bold uppercase tracking-wider border-b-2 transition-colors ${
+            className={`flex-1 min-w-[96px] px-3 py-3 text-[11px] sm:text-xs font-display font-bold uppercase tracking-wider whitespace-nowrap border-b-2 transition-colors ${
               tab === t
                 ? 'border-[#E85D04] text-slate-950 dark:text-white'
                 : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
@@ -881,11 +881,11 @@ export function ProfilePage() {
       </div>
 
       {tab === 'settings' && isOwn ? (
-        <div className="p-4 sm:p-6 space-y-6">
+        <div className="p-4 sm:p-6 space-y-5">
           {/* Section 1: Edit Profile Details */}
           <form
             onSubmit={handleSaveEdit}
-            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 space-y-4"
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-4 sm:p-5 space-y-4"
           >
             <div>
               <h2 className="font-display font-bold text-base text-slate-950 dark:text-white inline-flex items-center gap-2">
@@ -961,7 +961,7 @@ export function ProfilePage() {
             <div className="flex justify-end">
               <button
                 type="submit"
-                className="rounded-lg bg-[#E85D04] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d15203]"
+                className="w-full sm:w-auto rounded-lg bg-[#E85D04] px-4 py-2.5 sm:py-2 text-xs font-semibold text-white hover:bg-[#d15203]"
               >
                 Save Profile Settings
               </button>
@@ -969,12 +969,12 @@ export function ProfilePage() {
           </form>
 
           {/* Section 2: Verification & Badges */}
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 space-y-3">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-4 sm:p-5 space-y-3">
             <h3 className="font-display font-bold text-sm text-slate-950 dark:text-white">
               Verification &amp; Account Security
             </h3>
 
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-lg border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 text-xs">
               <div>
                 <p className="font-semibold text-slate-900 dark:text-white">Email Verification</p>
                 <p className="text-[11px] text-slate-500">
@@ -984,20 +984,20 @@ export function ProfilePage() {
                 </p>
               </div>
               {isEmailVerified ? (
-                <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0 self-start sm:self-auto">
                   Verified
                 </span>
               ) : (
                 <Link
                   to="/verify-email"
-                  className="rounded-md bg-[#E85D04] px-3 py-1.5 text-[11px] font-semibold text-white shrink-0"
+                  className="rounded-md bg-[#E85D04] px-3 py-1.5 text-[11px] font-semibold text-white shrink-0 self-start sm:self-auto"
                 >
                   Verify Email
                 </Link>
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-lg border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 text-xs">
               <div>
                 <p className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1">
                   <BadgeCheck className="w-3.5 h-3.5 text-emerald-500" /> Green Verified Badge
@@ -1011,26 +1011,26 @@ export function ProfilePage() {
                 </p>
               </div>
               {viewedProfile.verifiedStudent ? (
-                <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0 self-start sm:self-auto">
                   Active
                 </span>
               ) : isAdmin ? (
                 <button
                   type="button"
                   onClick={() => void handleAdminSelfVerify()}
-                  className="rounded-md bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white shrink-0"
+                  className="rounded-md bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white shrink-0 self-start sm:self-auto"
                 >
                   Activate
                 </button>
               ) : userPrivate?.verificationStatus === 'pending' ? (
-                <span className="font-mono text-[11px] font-semibold text-amber-600 dark:text-amber-400 shrink-0">
+                <span className="font-mono text-[11px] font-semibold text-amber-600 dark:text-amber-400 shrink-0 self-start sm:self-auto">
                   Pending
                 </span>
               ) : (
                 <button
                   type="button"
                   onClick={() => setVerifyBadgeOpen(true)}
-                  className="rounded-md bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white shrink-0"
+                  className="rounded-md bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white shrink-0 self-start sm:self-auto"
                 >
                   Apply
                 </button>
@@ -1039,7 +1039,7 @@ export function ProfilePage() {
           </div>
 
           {/* Section 3: Profile Deletion (Admin Approval Required) */}
-          <div className="rounded-2xl border border-rose-500/30 bg-rose-500/5 p-5 space-y-3">
+          <div className="rounded-2xl border border-rose-500/30 bg-rose-500/5 p-4 sm:p-5 space-y-3">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-display font-bold text-sm text-rose-700 dark:text-rose-300 inline-flex items-center gap-1.5">
@@ -1059,10 +1059,10 @@ export function ProfilePage() {
               <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                 <div className="space-y-0.5">
                   <p className="font-semibold text-amber-700 dark:text-amber-300 inline-flex items-center gap-1.5">
-                    <Clock className="w-3.5 h-3.5" /> Request submitted — awaiting administrator approval
+                    <Clock className="w-3.5 h-3.5 shrink-0" /> Request submitted — awaiting administrator approval
                   </p>
                   {deletionRequest.reason && (
-                    <p className="text-slate-600 dark:text-slate-300">
+                    <p className="text-slate-600 dark:text-slate-300 break-words">
                       Reason: {deletionRequest.reason}
                     </p>
                   )}
@@ -1071,7 +1071,7 @@ export function ProfilePage() {
                   type="button"
                   disabled={deleteBusy}
                   onClick={() => void handleCancelDeletionRequest()}
-                  className="rounded-lg border border-amber-500/50 px-3 py-1.5 font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 disabled:opacity-50 shrink-0"
+                  className="w-full sm:w-auto rounded-lg border border-amber-500/50 px-3 py-2 sm:py-1.5 font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 disabled:opacity-50 shrink-0"
                 >
                   {deleteBusy ? 'Cancelling...' : 'Cancel Request'}
                 </button>
@@ -1084,7 +1084,7 @@ export function ProfilePage() {
                       Previous request declined by an administrator.
                     </p>
                     {deletionRequest.adminNote && (
-                      <p className="text-slate-600 dark:text-slate-300">
+                      <p className="text-slate-600 dark:text-slate-300 break-words">
                         Admin note: {deletionRequest.adminNote}
                       </p>
                     )}
@@ -1097,7 +1097,7 @@ export function ProfilePage() {
                     setDeleteConfirmChecked(false);
                     setDeleteModalOpen(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2.5 sm:py-2 text-xs font-semibold text-white hover:bg-rose-700"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Request Profile Deletion
@@ -1237,7 +1237,7 @@ export function ProfilePage() {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveEdit}
-            className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-6 space-y-4"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-4 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display font-bold text-lg text-slate-950 dark:text-white">
@@ -1267,7 +1267,7 @@ export function ProfilePage() {
                 className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-sm"
               />
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block text-xs font-semibold">
                 Discipline
                 <select
@@ -1311,7 +1311,7 @@ export function ProfilePage() {
             </button>
 
             <div className="pt-4 mt-2 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs">
                 <div>
                   <p className="font-semibold text-slate-900 dark:text-white">Email Verification</p>
                   <p className="text-[11px] text-slate-500">
@@ -1321,21 +1321,21 @@ export function ProfilePage() {
                   </p>
                 </div>
                 {isEmailVerified ? (
-                  <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                  <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0 self-start sm:self-auto">
                     Verified
                   </span>
                 ) : (
                   <Link
                     to="/verify-email"
                     onClick={() => setEditOpen(false)}
-                    className="rounded-md bg-[#E85D04] px-2.5 py-1 text-[11px] font-semibold text-white shrink-0"
+                    className="rounded-md bg-[#E85D04] px-2.5 py-1 text-[11px] font-semibold text-white shrink-0 self-start sm:self-auto"
                   >
                     Verify
                   </Link>
                 )}
               </div>
 
-              <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs">
                 <div>
                   <p className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1">
                     <BadgeCheck className="w-3.5 h-3.5 text-emerald-500" /> Green Verified Badge
@@ -1349,7 +1349,7 @@ export function ProfilePage() {
                   </p>
                 </div>
                 {viewedProfile.verifiedStudent ? (
-                  <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                  <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0 self-start sm:self-auto">
                     Active
                   </span>
                 ) : isAdmin ? (
@@ -1359,12 +1359,12 @@ export function ProfilePage() {
                       setEditOpen(false);
                       void handleAdminSelfVerify();
                     }}
-                    className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shrink-0"
+                    className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shrink-0 self-start sm:self-auto"
                   >
                     Activate
                   </button>
                 ) : userPrivate?.verificationStatus === 'pending' ? (
-                  <span className="font-mono text-[11px] font-semibold text-amber-600 dark:text-amber-400 shrink-0">
+                  <span className="font-mono text-[11px] font-semibold text-amber-600 dark:text-amber-400 shrink-0 self-start sm:self-auto">
                     Pending
                   </span>
                 ) : (
@@ -1374,7 +1374,7 @@ export function ProfilePage() {
                       setEditOpen(false);
                       setVerifyBadgeOpen(true);
                     }}
-                    className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shrink-0"
+                    className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white shrink-0 self-start sm:self-auto"
                   >
                     Apply
                   </button>
@@ -1393,7 +1393,7 @@ export function ProfilePage() {
                   Primary Super Admin profile cannot be deleted.
                 </p>
               ) : deletionRequest?.status === 'pending' ? (
-                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 flex items-center justify-between gap-3 text-xs">
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-amber-700 dark:text-amber-300">
                     Deletion requested — awaiting admin approval
                   </span>
@@ -1401,7 +1401,7 @@ export function ProfilePage() {
                     type="button"
                     disabled={deleteBusy}
                     onClick={() => void handleCancelDeletionRequest()}
-                    className="font-semibold text-amber-700 dark:text-amber-300 hover:underline shrink-0 disabled:opacity-50"
+                    className="font-semibold text-amber-700 dark:text-amber-300 hover:underline shrink-0 self-start sm:self-auto disabled:opacity-50"
                   >
                     Cancel request
                   </button>
@@ -1444,11 +1444,11 @@ export function ProfilePage() {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSubmitBadgeApplication}
-            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-6 space-y-4"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-4 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-display font-bold text-lg text-slate-950 dark:text-white inline-flex items-center gap-2">
-                <BadgeCheck className="w-5 h-5 text-emerald-500" />
+              <h2 className="font-display font-bold text-base sm:text-lg text-slate-950 dark:text-white inline-flex items-center gap-2">
+                <BadgeCheck className="w-5 h-5 text-emerald-500 shrink-0" />
                 Apply for Green Verified Badge
               </h2>
               <button
@@ -1464,7 +1464,7 @@ export function ProfilePage() {
               Submit either your Nigerian institutional email (<code className="font-mono">.edu.ng</code>) or a photo of your student ID card. Once approved, the green badge appears next to your name across NIGINE.
             </p>
 
-            <div className="flex gap-2 text-xs">
+            <div className="flex flex-col sm:flex-row gap-2 text-xs">
               <button
                 type="button"
                 onClick={() => setVerifyMethod('school_email')}
@@ -1503,8 +1503,8 @@ export function ProfilePage() {
               </label>
             ) : (
               <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-400 dark:border-slate-700 p-5 text-xs text-slate-600 dark:text-slate-400 cursor-pointer hover:border-[#E85D04]">
-                <Upload className="w-4 h-4" />
-                <span>{verifyIdFile ? verifyIdFile.name : 'Choose clear photo of your campus ID card'}</span>
+                <Upload className="w-4 h-4 shrink-0" />
+                <span className="truncate">{verifyIdFile ? verifyIdFile.name : 'Choose clear photo of your campus ID card'}</span>
                 <input
                   type="file"
                   accept="image/*"
@@ -1535,11 +1535,11 @@ export function ProfilePage() {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSubmitDeletionRequest}
-            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-6 space-y-4"
+            className="w-full max-w-md max-h-[90dvh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-4 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-display font-bold text-lg text-slate-950 dark:text-white inline-flex items-center gap-2">
-                <AlertTriangle className="w-5 h-5 text-rose-500" />
+              <h2 className="font-display font-bold text-base sm:text-lg text-slate-950 dark:text-white inline-flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-rose-500 shrink-0" />
                 Request Profile Deletion
               </h2>
               <button
@@ -1572,25 +1572,25 @@ export function ProfilePage() {
                 type="checkbox"
                 checked={deleteConfirmChecked}
                 onChange={(e) => setDeleteConfirmChecked(e.target.checked)}
-                className="mt-0.5 rounded border-slate-400 text-rose-600 focus:ring-rose-500"
+                className="mt-0.5 rounded border-slate-400 text-rose-600 focus:ring-rose-500 shrink-0"
               />
               <span>
                 I understand that once an administrator approves this request, my profile cannot be restored and I can cancel this request anytime while it is pending.
               </span>
             </label>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setDeleteModalOpen(false)}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                className="w-full sm:w-auto rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2.5 sm:py-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={!deleteConfirmChecked || deleteBusy}
-                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                className="w-full sm:w-auto rounded-lg bg-rose-600 px-4 py-2.5 sm:py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
               >
                 {deleteBusy ? 'Submitting...' : 'Submit Deletion Request'}
               </button>

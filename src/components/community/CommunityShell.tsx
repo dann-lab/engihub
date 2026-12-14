@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BadgeCheck,
   Bell,
@@ -32,6 +32,7 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
   const { firebaseUser, profile, requireVerifiedEmail } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchText, setSearchText] = useState('');
   const [suggestions, setSuggestions] = useState<StudentProfile[]>(SEED_PROFILES.slice(0, 4));
   const [followingIds, setFollowingIds] = useState<Set<string>>(new Set());
@@ -142,7 +143,25 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
     }
   };
 
-  const sidebarItems = [
+  const searchParams = new URLSearchParams(location.search);
+  const currentPathLower = location.pathname.toLowerCase();
+  const ownProfilePathLower = profile ? `/u/${profile.username.toLowerCase()}` : '';
+  const isSettingsTabActive =
+    Boolean(profile) &&
+    (currentPathLower === '/settings' ||
+      (currentPathLower === ownProfilePathLower && searchParams.get('tab') === 'settings'));
+  const isOwnProfileTabActive =
+    Boolean(profile) &&
+    currentPathLower === ownProfilePathLower &&
+    searchParams.get('tab') !== 'settings';
+
+  const sidebarItems: Array<{
+    label: string;
+    to: string;
+    icon: typeof Home;
+    end?: boolean;
+    activeOverride?: boolean;
+  }> = [
     { label: 'Feed', to: '/community', icon: Home, end: true },
     { label: 'Rooms', to: '/community/rooms', icon: Hash },
     { label: 'Messages', to: '/community/messages', icon: Mail },
@@ -151,14 +170,24 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
     { label: 'QR Invites', to: '/community/invites', icon: QrCode },
     ...(profile
       ? [
-          { label: 'Profile', to: `/u/${profile.username}`, icon: User },
-          { label: 'Profile Settings', to: '/settings', icon: Settings },
+          {
+            label: 'Profile',
+            to: `/u/${profile.username}`,
+            icon: User,
+            activeOverride: isOwnProfileTabActive,
+          },
+          {
+            label: 'Profile Settings',
+            to: '/settings',
+            icon: Settings,
+            activeOverride: isSettingsTabActive,
+          },
         ]
       : []),
   ];
 
   return (
-    <div className="max-w-7xl mx-auto px-0 sm:px-4 lg:px-8 pb-16 sm:pb-10">
+    <div className="max-w-7xl mx-auto px-0 sm:px-4 lg:px-8 pb-24 lg:pb-10">
       {/* Mobile Sub-Navigation Strip */}
       <div className="lg:hidden sticky top-16 z-30 flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800 bg-[#F7F6F2]/95 dark:bg-[#0D1117]/95 backdrop-blur-md px-3 py-2">
         {sidebarItems.map((item) => {
@@ -168,13 +197,14 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
               key={item.to}
               to={item.to}
               end={item.end}
-              className={({ isActive }) =>
-                `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
-                  isActive
+              className={({ isActive }) => {
+                const active = item.activeOverride !== undefined ? item.activeOverride : isActive;
+                return `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  active
                     ? 'bg-[#E85D04] text-white'
                     : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
-                }`
-              }
+                }`;
+              }}
             >
               <Icon className="w-3.5 h-3.5" />
               <span>{item.label}</span>
@@ -199,13 +229,14 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
                   key={item.to}
                   to={item.to}
                   end={item.end}
-                  className={({ isActive }) =>
-                    `flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-colors ${
-                      isActive
+                  className={({ isActive }) => {
+                    const active = item.activeOverride !== undefined ? item.activeOverride : isActive;
+                    return `flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-colors ${
+                      active
                         ? 'bg-[#E85D04] text-white'
                         : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-[#151B23]'
-                    }`
-                  }
+                    }`;
+                  }}
                 >
                   <Icon className="w-4 h-4" />
                   <span className="flex-1">{item.label}</span>
