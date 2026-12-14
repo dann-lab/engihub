@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AtSign, BadgeCheck, Bell, CheckCheck, Gift, LifeBuoy, MessageSquare, Star, UserPlus } from 'lucide-react';
+import { AtSign, BadgeCheck, Bell, Calendar, CheckCheck, Gift, LifeBuoy, MessageSquare, Shield, Star, UserPlus } from 'lucide-react';
 import { collection, doc, limit, onSnapshot, query, updateDoc, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import { useAuth } from '../context/AuthContext';
@@ -51,6 +51,11 @@ export function NotificationsPage() {
         return <BadgeCheck className="w-4 h-4 text-emerald-500" />;
       case 'ticket_reply':
         return <LifeBuoy className="w-4 h-4 text-[#E85D04]" />;
+      case 'event_reminder':
+      case 'event_update':
+        return <Calendar className="w-4 h-4 text-[#E85D04]" />;
+      case 'account_notice':
+        return <Shield className="w-4 h-4 text-[#E85D04]" />;
       default:
         return <Bell className="w-4 h-4 text-slate-400" />;
     }
@@ -96,9 +101,15 @@ export function NotificationsPage() {
                 ? n.ticketId
                   ? `/tickets?ticket=${encodeURIComponent(n.ticketId)}`
                   : '/tickets'
-                : n.postId
-                  ? `/community/post/${n.postId}`
-                  : `/u/${n.actorUsername}`;
+                : n.type === 'event_reminder' || n.type === 'event_update'
+                  ? n.eventId
+                    ? `/events?event=${encodeURIComponent(n.eventId)}`
+                    : '/events'
+                  : n.type === 'account_notice'
+                    ? '/profile'
+                    : n.postId
+                      ? `/community/post/${n.postId}`
+                      : `/u/${n.actorUsername}`;
             return (
               <Link
                 key={n.id}
@@ -122,6 +133,9 @@ export function NotificationsPage() {
                     {n.type === 'invite' && 'joined through your QR invite (+5 stars)'}
                     {n.type === 'verified' && 'approved your Verified Student badge'}
                     {n.type === 'ticket_reply' && 'replied to your Help Desk ticket'}
+                    {n.type === 'event_reminder' && 'scheduled an event reminder'}
+                    {n.type === 'event_update' && 'updated a campus event'}
+                    {n.type === 'account_notice' && 'posted an account notice'}
                   </p>
                   {n.preview && (
                     <p className="text-xs text-slate-500 line-clamp-2">{n.preview}</p>

@@ -32,8 +32,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() && (
-        (request.auth.token.email_verified == true &&
-          request.auth.token.email != null &&
+        (request.auth.token.email != null &&
           request.auth.token.email == 'danielolorunlana59@gmail.com') ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
@@ -140,29 +139,55 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['recipientUid', 'actorUid', 'actorName', 'actorUsername', 'type', 'read', 'createdAt']) &&
-        data.keys().hasOnly(['recipientUid', 'actorUid', 'actorName', 'actorUsername', 'type', 'postId', 'ticketId', 'preview', 'read', 'createdAt']) &&
+        data.keys().hasOnly(['recipientUid', 'actorUid', 'actorName', 'actorUsername', 'type', 'postId', 'ticketId', 'eventId', 'preview', 'read', 'createdAt']) &&
         isValidId(data.recipientUid) &&
         isValidId(data.actorUid) &&
         data.actorName is string && data.actorName.size() <= 80 &&
         isValidUsername(data.actorUsername) &&
-        data.type in ['star', 'reply', 'follow', 'mention', 'repost', 'invite', 'verified', 'ticket_reply'] &&
+        data.type in ['star', 'reply', 'follow', 'mention', 'repost', 'invite', 'verified', 'ticket_reply', 'event_reminder', 'event_update', 'account_notice'] &&
         data.read is bool &&
         (!('ticketId' in data) || (data.ticketId is string && data.ticketId.size() <= 128)) &&
+        (!('eventId' in data) || (data.eventId is string && data.eventId.size() <= 128)) &&
         (!('preview' in data) || (data.preview is string && data.preview.size() <= 180));
+    }
+
+    function isValidDeletionRequest(data, uid) {
+      return data.keys().hasAll(['uid', 'username', 'fullName', 'email', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'username', 'fullName', 'email', 'university', 'reason',
+          'status', 'adminNote', 'reviewedBy', 'reviewedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        data.uid == uid &&
+        data.username is string && data.username.size() >= 1 && data.username.size() <= 40 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+        data.email is string && data.email.size() <= 200 &&
+        (!('university' in data) || (data.university is string && data.university.size() <= 140)) &&
+        (!('reason' in data) || (data.reason is string && data.reason.size() <= 600)) &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('adminNote' in data) || (data.adminNote is string && data.adminNote.size() <= 300)) &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+        (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 64)) &&
+        data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 64;
     }
 
     function isValidCmsContent(data) {
       return data.keys().hasAll(['type', 'title', 'slug', 'summary', 'status', 'createdAt']) &&
         data.keys().hasOnly([
           'type', 'title', 'slug', 'summary', 'body', 'coverImage', 'category',
-          'university', 'discipline', 'level', 'eventDate', 'eventLocation',
-          'resourceUrl', 'authorName', 'status', 'publishAt', 'createdAt', 'updatedAt'
+          'university', 'discipline', 'level', 'eventDate', 'eventEndDate', 'eventLocation',
+          'eventCapacity', 'venueLat', 'venueLng', 'venuePlaceId', 'venueAddress',
+          'onlineLink', 'timezone', 'resourceUrl', 'authorName', 'status', 'publishAt',
+          'createdAt', 'updatedAt'
         ]) &&
         data.type in ['blog', 'event', 'resource', 'announcement', 'featured'] &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
         data.slug is string && data.slug.size() >= 2 && data.slug.size() <= 120 &&
         data.summary is string && data.summary.size() <= 400 &&
         (!('body' in data) || (data.body is string && data.body.size() <= 20000)) &&
+        (!('eventCapacity' in data) || (data.eventCapacity is number && data.eventCapacity >= 0 && data.eventCapacity <= 50000)) &&
+        (!('venueLat' in data) || data.venueLat is number) &&
+        (!('venueLng' in data) || data.venueLng is number) &&
         data.status in ['draft', 'scheduled', 'published'];
     }
 
@@ -278,7 +303,7 @@ service cloud.firestore {
           (!('verificationStatus' in incoming()) || incoming().verificationStatus in ['none', 'pending'] || ('verificationStatus' in existing() && incoming().verificationStatus == existing().verificationStatus))
         ) || isAdmin()
       );
-      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow delete: if isValidId(uid) && isAdmin();
 
       // Compressed profile avatar, cover banner, and verification photo data URLs (< 150 KB)
       match /media/{mediaId} {
@@ -297,7 +322,7 @@ service cloud.firestore {
     // Public Engineering Student Profiles (Zero PII; readable by signed-in users, writable by owner; never requires email_verified)
     match /profiles/{uid} {
       allow get: if isValidId(uid) && isSignedIn();
-      allow list: if isSignedIn() && resource.data.isNigerianStudent == true;
+      allow list: if isAdmin() || (isSignedIn() && resource.data.isNigerianStudent == true);
       allow create: if isValidId(uid) && isOwner(uid) &&
         isValidProfile(incoming(), uid) &&
         (incoming().verifiedStudent == false || isAdmin()) &&
@@ -339,7 +364,30 @@ service cloud.firestore {
         ) ||
         isAdmin()
       );
-      allow delete: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Profile Deletion Requests Queue (Owner requests & cancels pending; Admin approves or rejects)
+    match /deletionRequests/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isOwner(uid) &&
+        isValidDeletionRequest(incoming(), uid) &&
+        incoming().status == 'pending' &&
+        !('adminNote' in incoming()) &&
+        !('reviewedBy' in incoming()) &&
+        !('reviewedAt' in incoming());
+      allow update: if isValidId(uid) && isValidDeletionRequest(incoming(), uid) && (
+        isAdmin() ||
+        (isOwner(uid) &&
+          existing().status == 'rejected' &&
+          incoming().status == 'pending' &&
+          incoming().uid == existing().uid &&
+          !('adminNote' in incoming()) &&
+          !('reviewedBy' in incoming()) &&
+          !('reviewedAt' in incoming()))
+      );
+      allow delete: if isValidId(uid) && (isAdmin() || (isOwner(uid) && existing().status == 'pending'));
     }
 
     // Unique Username Registry (Public single-doc get, no list, idempotent owner reservation)
@@ -553,6 +601,85 @@ service cloud.firestore {
       allow list: if resource.data.status == 'published' || isAdmin();
       allow create, update: if isValidId(docId) && isAdmin() && isValidCmsContent(incoming());
       allow delete: if isValidId(docId) && isAdmin();
+    }
+
+    // Campus Event Requests (queued for Admin review)
+    match /eventRequests/{reqId} {
+      allow get: if isValidId(reqId) && isSignedIn() && (resource == null || existing().submitterUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (isAdmin() || resource.data.submitterUid == request.auth.uid);
+      allow create: if isValidId(reqId) && isSignedIn() &&
+        incoming().submitterUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 200 &&
+        incoming().summary is string && incoming().summary.size() >= 1 && incoming().summary.size() <= 3000 &&
+        incoming().createdAt is string && incoming().createdAt.size() >= 10 && incoming().createdAt.size() <= 64;
+      allow update: if isValidId(reqId) && (isAdmin() || (isOwner(existing().submitterUid) && incoming().status == 'pending'));
+      allow delete: if isValidId(reqId) && (isAdmin() || isOwner(existing().submitterUid));
+    }
+
+    // Event Real-time RSVPs
+    match /events/{eventId}/rsvps/{uid} {
+      allow get: if isValidId(eventId) && isValidId(uid) && (isSignedIn() || resource == null);
+      allow list: if isValidId(eventId) && isSignedIn();
+      allow create: if isValidId(eventId) && isValidId(uid) && isOwner(uid) &&
+        incoming().uid == uid &&
+        incoming().eventId == eventId &&
+        incoming().status in ['going', 'maybe', 'not_going', 'waitlist'] &&
+        incoming().fullName is string && incoming().fullName.size() >= 1 && incoming().fullName.size() <= 80;
+      allow update: if isValidId(eventId) && isValidId(uid) && (
+        (isOwner(uid) &&
+          incoming().uid == uid &&
+          incoming().eventId == eventId &&
+          incoming().status in ['going', 'maybe', 'not_going', 'waitlist']) ||
+        isAdmin() ||
+        (isSignedIn() &&
+          existing().status == 'waitlist' &&
+          incoming().status == 'going' &&
+          incoming().uid == existing().uid &&
+          incoming().eventId == existing().eventId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+      );
+      allow delete: if isValidId(eventId) && isValidId(uid) && (isOwner(uid) || isAdmin());
+    }
+
+    // Event Real-time Counters & Attendee Previews
+    match /eventStats/{eventId} {
+      allow get, list: if true;
+      allow create, update: if isValidId(eventId) && isSignedIn() &&
+        incoming().keys().hasAll(['eventId', 'goingCount', 'maybeCount', 'waitlistCount', 'updatedAt']) &&
+        incoming().keys().hasOnly(['eventId', 'goingCount', 'maybeCount', 'waitlistCount', 'capacity', 'attendeesPreview', 'updatedAt']) &&
+        incoming().eventId == eventId &&
+        incoming().goingCount is number && incoming().goingCount >= 0 &&
+        incoming().maybeCount is number && incoming().maybeCount >= 0 &&
+        incoming().waitlistCount is number && incoming().waitlistCount >= 0 &&
+        (!('capacity' in incoming()) || (incoming().capacity is number && incoming().capacity >= 0)) &&
+        (!('attendeesPreview' in incoming()) || (incoming().attendeesPreview is list && incoming().attendeesPreview.size() <= 8));
+      allow delete: if isValidId(eventId) && isAdmin();
+    }
+
+    // User Event Reminders (In-app notification triggers)
+    match /eventReminders/{reminderId} {
+      allow get: if isValidId(reminderId) && isSignedIn() && (resource == null || existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(reminderId) && isSignedIn() &&
+        incoming().keys().hasAll(['id', 'uid', 'eventId', 'eventTitle', 'eventDate', 'leadMinutes', 'remindAt', 'triggered', 'dismissed', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['id', 'uid', 'eventId', 'eventTitle', 'eventDate', 'eventLocation', 'university', 'leadMinutes', 'remindAt', 'triggered', 'dismissed', 'createdAt', 'updatedAt']) &&
+        incoming().id == reminderId &&
+        incoming().uid == request.auth.uid &&
+        incoming().leadMinutes is number && incoming().leadMinutes >= 0 && incoming().leadMinutes <= 10080 &&
+        incoming().triggered is bool &&
+        incoming().dismissed is bool;
+      allow update: if isValidId(reminderId) && isSignedIn() && (
+        (existing().uid == request.auth.uid &&
+          incoming().uid == existing().uid &&
+          incoming().id == existing().id &&
+          incoming().eventId == existing().eventId &&
+          incoming().leadMinutes is number && incoming().leadMinutes >= 0 && incoming().leadMinutes <= 10080 &&
+          incoming().triggered is bool &&
+          incoming().dismissed is bool) ||
+        isAdmin()
+      );
+      allow delete: if isValidId(reminderId) && isSignedIn() && (existing().uid == request.auth.uid || isAdmin());
     }
 
     // Contact Form Submissions

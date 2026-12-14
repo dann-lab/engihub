@@ -411,6 +411,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let privLoaded = false;
     let profLoaded = false;
     let readFailed = false;
+    let deletionHandled = false;
+
+    const handleApprovedDeletion = async () => {
+      if (cancelled || deletionHandled) return;
+      deletionHandled = true;
+      await firebaseUser.delete().catch(() => {});
+      if (cancelled) return;
+      await logout({
+        reason:
+          'Your profile deletion request was approved by an administrator and your profile data has been removed.',
+        redirectTo: '/login',
+      });
+    };
 
     const syncCache = (prof: StudentProfile | null, priv: UserPrivate | null) => {
       writeCachedSessionHint(
@@ -421,7 +434,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
 
     const ensureMissingDocsAfterLogin = async () => {
-      if (cancelled || !privLoaded || !profLoaded) return;
+      if (cancelled || !privLoaded || !profLoaded || deletionHandled) return;
+
+      // Guard against recreating a profile whose deletion was approved by an admin
+      try {
+        const delSnap = await getDoc(doc(db, 'deletionRequests', uid));
+        if (delSnap.exists() && delSnap.data()?.status === 'approved') {
+          await handleApprovedDeletion();
+          return;
+        }
+      } catch {
+        // Ignore if deletionRequests read is temporarily unavailable
+      }
+
+      if (cancelled || deletionHandled) return;
       setProfileHydrated(true);
 
       if (ensuredUidRef.current === uid) return;
@@ -641,7 +667,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       )
     );
 
-    docUnsubsRef.current = [unsubPrivate, unsubProfile];
+    const unsubDeletion = registerFirestoreListener(
+      onSnapshot(
+        doc(db, 'deletionRequests', uid),
+        (snap) => {
+          if (cancelled) return;
+          if (snap.exists() && snap.data()?.status === 'approved') {
+            void handleApprovedDeletion();
+          }
+        },
+        () => {
+          // Non-fatal if deletionRequests listener cannot attach before login settles
+        }
+      )
+    );
+
+    docUnsubsRef.current = [unsubPrivate, unsubProfile, unsubDeletion];
 
     const safetyTimer = window.setTimeout(() => {
       if (!cancelled) setProfileHydrated(true);
@@ -652,9 +693,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       window.clearTimeout(safetyTimer);
       unsubPrivate();
       unsubProfile();
+      unsubDeletion();
       docUnsubsRef.current = [];
     };
-  }, [firebaseUser]);
+  }, [firebaseUser, logout]);
 
   const loading = authStatus === 'loading';
   const isGoogleUser = Boolean(

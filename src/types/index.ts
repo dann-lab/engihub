@@ -124,12 +124,30 @@ export interface AppNotification {
   actorUid: string;
   actorName: string;
   actorUsername: string;
-  type: 'star' | 'reply' | 'follow' | 'mention' | 'repost' | 'invite' | 'verified' | 'ticket_reply';
+  type: 'star' | 'reply' | 'follow' | 'mention' | 'repost' | 'invite' | 'verified' | 'ticket_reply' | 'event_reminder' | 'event_update' | 'account_notice';
   postId?: string;
   ticketId?: string;
+  eventId?: string;
   preview?: string;
   read: boolean;
   createdAt: string;
+}
+
+export type ProfileDeletionStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ProfileDeletionRequest {
+  uid: string;
+  username: string;
+  fullName: string;
+  email: string;
+  university?: string;
+  reason?: string;
+  status: ProfileDeletionStatus;
+  adminNote?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type HelpTicketStatus = 'open' | 'in_progress' | 'resolved';
@@ -263,7 +281,15 @@ export interface CmsContent {
   discipline?: string;
   level?: string;
   eventDate?: string;
+  eventEndDate?: string;
   eventLocation?: string;
+  eventCapacity?: number;
+  venueLat?: number;
+  venueLng?: number;
+  venuePlaceId?: string;
+  venueAddress?: string;
+  onlineLink?: string;
+  timezone?: string;
   resourceUrl?: string;
   authorName?: string;
   status: 'draft' | 'scheduled' | 'published';
@@ -271,6 +297,54 @@ export interface CmsContent {
   createdAt: string;
   updatedAt?: string;
   isSeed?: boolean;
+}
+
+export type EventRsvpStatus = 'going' | 'maybe' | 'not_going' | 'waitlist';
+
+export interface EventRsvpRecord {
+  uid: string;
+  eventId: string;
+  fullName: string;
+  username: string;
+  avatarUrl?: string;
+  university?: string;
+  status: EventRsvpStatus;
+  reminderMinutes?: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EventStatsAttendeePreview {
+  uid: string;
+  fullName: string;
+  username: string;
+  avatarUrl?: string;
+}
+
+export interface EventStats {
+  eventId: string;
+  goingCount: number;
+  maybeCount: number;
+  waitlistCount: number;
+  capacity?: number;
+  attendeesPreview: EventStatsAttendeePreview[];
+  updatedAt: string;
+}
+
+export interface EventReminder {
+  id: string;
+  uid: string;
+  eventId: string;
+  eventTitle: string;
+  eventDate: string;
+  eventLocation: string;
+  university?: string;
+  leadMinutes: number;
+  remindAt: string;
+  triggered: boolean;
+  dismissed: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 // ===== AI TUTOR TYPES =====

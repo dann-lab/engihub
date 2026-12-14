@@ -1,18 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   Award,
   BadgeCheck,
   Calendar,
   Camera,
+  Clock,
   Download,
   Edit3,
   Globe,
   LogOut,
   Mail,
   QrCode,
+  Shield,
   ShieldCheck,
   Star,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -24,6 +28,7 @@ import {
   getDocs,
   increment,
   limit,
+  onSnapshot,
   query,
   setDoc,
   updateDoc,
@@ -37,6 +42,7 @@ import {
   EngineeringLevel,
   getConnectorTier,
   getReputationTier,
+  ProfileDeletionRequest,
   StudentProfile,
 } from '../types';
 import { SEED_POSTS, SEED_PROFILES } from '../data/seedData';
@@ -94,8 +100,41 @@ export function ProfilePage() {
   const [verifyIdFile, setVerifyIdFile] = useState<File | null>(null);
   const [verifySubmitting, setVerifySubmitting] = useState(false);
 
+  // Admin-approved profile deletion request state
+  const [deletionRequest, setDeletionRequest] = useState<ProfileDeletionRequest | null>(null);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteConfirmChecked, setDeleteConfirmChecked] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+
   const resolvedBannerUrl = useResolvedMediaUrl(viewedProfile?.bannerUrl);
   const isOwn = Boolean(firebaseUser && viewedProfile && firebaseUser.uid === viewedProfile.uid);
+  const isViewedSuperAdmin = Boolean(
+    viewedProfile &&
+      (viewedProfile.username?.toLowerCase() === 'danielolorunlana' ||
+        viewedProfile.uid === 'danielolorunlana')
+  );
+
+  useEffect(() => {
+    if (!firebaseUser || !isOwn) {
+      setDeletionRequest(null);
+      return;
+    }
+    const unsub = onSnapshot(
+      doc(db, 'deletionRequests', firebaseUser.uid),
+      (snap) => {
+        if (snap.exists()) {
+          setDeletionRequest(snap.data() as ProfileDeletionRequest);
+        } else {
+          setDeletionRequest(null);
+        }
+      },
+      (err) => {
+        console.error('[ProfilePage] deletionRequests listener error:', err);
+      }
+    );
+    return unsub;
+  }, [firebaseUser, isOwn]);
 
   useEffect(() => {
     const clean = username?.toLowerCase() || '';
@@ -236,6 +275,59 @@ export function ProfilePage() {
     }
   };
 
+  const handleSubmitDeletionRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!firebaseUser || !viewedProfile || !deleteConfirmChecked) return;
+    if (isViewedSuperAdmin) {
+      toast('Primary Super Admin profile cannot be deleted.', 'error');
+      return;
+    }
+    setDeleteBusy(true);
+    const now = new Date().toISOString();
+    const cleanReason = deleteReason.trim().slice(0, 600);
+    const payload: Record<string, unknown> = {
+      uid: firebaseUser.uid,
+      username: viewedProfile.username.slice(0, 40),
+      fullName: viewedProfile.fullName.slice(0, 80),
+      email: (firebaseUser.email || `${viewedProfile.username}@student.nigine.ng`).slice(0, 200),
+      university: (viewedProfile.university || '').slice(0, 140),
+      status: 'pending',
+      createdAt: deletionRequest?.createdAt || now,
+      updatedAt: now,
+    };
+    if (cleanReason) {
+      payload.reason = cleanReason;
+    }
+    try {
+      await setDoc(doc(db, 'deletionRequests', firebaseUser.uid), payload);
+      setDeleteModalOpen(false);
+      setDeleteReason('');
+      setDeleteConfirmChecked(false);
+      toast('Deletion request submitted for administrator review.', 'success');
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      console.error('[ProfilePage] Failed to submit deletion request:', code, err);
+      toast('Could not submit deletion request. Please try again.', 'error');
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
+  const handleCancelDeletionRequest = async () => {
+    if (!firebaseUser || deletionRequest?.status !== 'pending') return;
+    setDeleteBusy(true);
+    try {
+      await deleteDoc(doc(db, 'deletionRequests', firebaseUser.uid));
+      toast('Profile deletion request cancelled.', 'info');
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || 'unknown';
+      console.error('[ProfilePage] Failed to cancel deletion request:', code, err);
+      toast('Could not cancel deletion request right now.', 'error');
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
   const handleAdminSelfVerify = async () => {
     if (!firebaseUser || !viewedProfile || !isAdmin) return;
     const now = new Date().toISOString();
@@ -253,6 +345,55 @@ export function ProfilePage() {
       toast('Green verification badge activated on your profile!', 'success');
     } catch {
       toast('Could not activate verification badge right now.', 'error');
+    }
+  };
+
+  const handleToggleAdminRole = async () => {
+    if (!firebaseUser || !viewedProfile || !isAdmin) return;
+    if (viewedProfile.username?.toLowerCase() === 'danielolorunlana' || viewedProfile.uid === 'danielolorunlana') {
+      toast('The primary Super Admin cannot be demoted.', 'error');
+      return;
+    }
+    const isCurrentlyAdmin = viewedProfile.role === 'admin';
+    const nextRole = isCurrentlyAdmin ? 'student' : 'admin';
+    if (
+      !confirm(
+        `Are you sure you want to ${isCurrentlyAdmin ? 'revoke admin permissions from' : 'grant Administrator permissions to'} @${viewedProfile.username}?`
+      )
+    ) {
+      return;
+    }
+    const now = new Date().toISOString();
+    try {
+      await updateDoc(doc(db, 'users', viewedProfile.uid), {
+        role: nextRole,
+        updatedAt: now,
+      });
+      await updateDoc(doc(db, 'profiles', viewedProfile.uid), {
+        role: nextRole,
+        updatedAt: now,
+      });
+      await setDoc(doc(db, 'notifications', `admin_${viewedProfile.uid}_${Date.now()}`), {
+        recipientUid: viewedProfile.uid,
+        actorUid: firebaseUser.uid,
+        actorName: myProfile?.fullName || 'NIGINE Admin',
+        actorUsername: myProfile?.username || 'nigine_admin',
+        type: 'verified',
+        preview: isCurrentlyAdmin
+          ? 'Your Administrator permissions on NIGINE have been revoked.'
+          : 'You have been granted Administrator permissions on NIGINE.',
+        read: false,
+        createdAt: now,
+      });
+      setViewedProfile((prev) => (prev ? { ...prev, role: nextRole } : prev));
+      toast(
+        isCurrentlyAdmin
+          ? `@${viewedProfile.username} is now a Student.`
+          : `@${viewedProfile.username} has been promoted to Administrator!`,
+        'success'
+      );
+    } catch {
+      toast('Could not update admin role status.', 'error');
     }
   };
 
@@ -493,6 +634,21 @@ export function ProfilePage() {
                     <Mail className="w-3.5 h-3.5" /> Message
                   </Link>
                 )}
+                {isAdmin && !viewedProfile.uid.startsWith('seed_') && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleAdminRole()}
+                    title={viewedProfile.role === 'admin' ? 'Revoke Admin permissions' : 'Promote to Admin'}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
+                      viewedProfile.role === 'admin'
+                        ? 'border border-amber-500/40 text-amber-600 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/20'
+                        : 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-[#E85D04] hover:text-[#E85D04]'
+                    }`}
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    {viewedProfile.role === 'admin' ? 'Revoke Admin' : 'Make Admin'}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void handleFollowToggle()}
@@ -516,6 +672,15 @@ export function ProfilePage() {
               {viewedProfile.verifiedStudent && (
                 <BadgeCheck className="w-5 h-5 text-emerald-500" aria-label="Verified student" />
               )}
+              {viewedProfile.username?.toLowerCase() === 'danielolorunlana' ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/15 text-amber-500 border border-amber-500/30">
+                  <ShieldCheck className="w-3 h-3" /> SUPER ADMIN
+                </span>
+              ) : viewedProfile.role === 'admin' ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#E85D04]/15 text-[#E85D04] border border-[#E85D04]/30">
+                  <Shield className="w-3 h-3" /> ADMIN
+                </span>
+              ) : null}
             </h1>
             <p className="font-mono text-xs text-slate-500">
               @{viewedProfile.username} · {viewedProfile.university} · {viewedProfile.discipline} · {viewedProfile.level}
@@ -601,6 +766,56 @@ export function ProfilePage() {
               <span className="text-slate-500">Followers</span>
             </button>
           </div>
+
+          {isOwn && deletionRequest?.status === 'pending' && (
+            <div className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="space-y-0.5">
+                <p className="font-semibold text-amber-700 dark:text-amber-300 inline-flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5" />
+                  Profile deletion request pending admin approval
+                </p>
+                {deletionRequest.reason && (
+                  <p className="text-slate-600 dark:text-slate-300">
+                    Reason: {deletionRequest.reason}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={deleteBusy}
+                onClick={() => void handleCancelDeletionRequest()}
+                className="rounded-lg border border-amber-500/50 px-3 py-1.5 font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 disabled:opacity-50 shrink-0"
+              >
+                {deleteBusy ? 'Cancelling...' : 'Cancel Request'}
+              </button>
+            </div>
+          )}
+
+          {isOwn && deletionRequest?.status === 'rejected' && (
+            <div className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/5 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="space-y-0.5">
+                <p className="font-semibold text-rose-600 dark:text-rose-400">
+                  Your previous profile deletion request was declined by an administrator.
+                </p>
+                {deletionRequest.adminNote && (
+                  <p className="text-slate-600 dark:text-slate-300">
+                    Admin note: {deletionRequest.adminNote}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteReason('');
+                  setDeleteConfirmChecked(false);
+                  setDeleteModalOpen(true);
+                }}
+                className="rounded-lg border border-rose-500/40 px-3 py-1.5 font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 shrink-0"
+              >
+                Request Again
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -903,25 +1118,40 @@ export function ProfilePage() {
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                 Your uploaded study notes, CBT attempts, SIWES tracker, and logbook entries are private to your account only.
               </p>
-              <button
-                type="button"
-                onClick={async () => {
-                  if (!firebaseUser || !viewedProfile) return;
-                  try {
-                    await deleteDoc(doc(db, 'users', firebaseUser.uid));
-                    await deleteDoc(doc(db, 'profiles', firebaseUser.uid));
-                    await deleteDoc(doc(db, 'usernames', viewedProfile.username));
-                    await firebaseUser.delete().catch(() => {});
-                    toast('Account profile and private settings deleted.', 'info');
-                    await logout();
-                  } catch {
-                    toast('Sign in again recently to confirm account deletion.', 'warning');
-                  }
-                }}
-                className="text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline"
-              >
-                Delete my account and profile data
-              </button>
+
+              {isViewedSuperAdmin ? (
+                <p className="text-xs text-slate-500 italic">
+                  Primary Super Admin profile cannot be deleted.
+                </p>
+              ) : deletionRequest?.status === 'pending' ? (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 flex items-center justify-between gap-3 text-xs">
+                  <span className="font-semibold text-amber-700 dark:text-amber-300">
+                    Deletion requested — awaiting admin approval
+                  </span>
+                  <button
+                    type="button"
+                    disabled={deleteBusy}
+                    onClick={() => void handleCancelDeletionRequest()}
+                    className="font-semibold text-amber-700 dark:text-amber-300 hover:underline shrink-0 disabled:opacity-50"
+                  >
+                    Cancel request
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditOpen(false);
+                    setDeleteReason('');
+                    setDeleteConfirmChecked(false);
+                    setDeleteModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:underline"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Request profile deletion (requires admin approval)
+                </button>
+              )}
             </div>
           </form>
         </div>
@@ -1022,6 +1252,80 @@ export function ProfilePage() {
             >
               {verifySubmitting ? 'Submitting request...' : 'Submit for Green Badge Review'}
             </button>
+          </form>
+        </div>
+      )}
+
+      {deleteModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setDeleteModalOpen(false)}
+          className="fixed inset-0 z-[105] bg-slate-950/75 flex items-center justify-center p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSubmitDeletionRequest}
+            className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-display font-bold text-lg text-slate-950 dark:text-white inline-flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-rose-500" />
+                Request Profile Deletion
+              </h2>
+              <button
+                type="button"
+                onClick={() => setDeleteModalOpen(false)}
+                className="text-slate-400 hover:text-slate-700 dark:hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Profile deletions require administrator review. Once approved by an admin, your public profile (<strong className="font-mono">@{viewedProfile.username}</strong>), private settings, and verification record will be permanently removed.
+            </p>
+
+            <label className="block text-xs font-semibold text-slate-800 dark:text-slate-200">
+              Reason for leaving (optional)
+              <textarea
+                rows={3}
+                maxLength={600}
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="Tell the admin team why you would like your profile removed..."
+                className="mt-1.5 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3.5 py-2.5 text-sm font-normal"
+              />
+            </label>
+
+            <label className="flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={deleteConfirmChecked}
+                onChange={(e) => setDeleteConfirmChecked(e.target.checked)}
+                className="mt-0.5 rounded border-slate-400 text-rose-600 focus:ring-rose-500"
+              />
+              <span>
+                I understand that once an administrator approves this request, my profile cannot be restored and I can cancel this request anytime while it is pending.
+              </span>
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteModalOpen(false)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={!deleteConfirmChecked || deleteBusy}
+                className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleteBusy ? 'Submitting...' : 'Submit Deletion Request'}
+              </button>
+            </div>
           </form>
         </div>
       )}

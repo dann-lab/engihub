@@ -1,4 +1,4 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ThemeProvider } from './context/ThemeContext';
@@ -20,6 +20,7 @@ import {
   EmailVerificationBanner,
   EmailVerificationModal,
 } from './components/auth/EmailVerificationUI';
+import { EventReminderWatcher } from './components/events/EventReminderWatcher';
 
 const CustomCursor = lazy(() =>
   import('./components/ui/CustomCursor').then((m) => ({ default: m.CustomCursor }))
@@ -93,6 +94,45 @@ function ProfileErrorBanner() {
   );
 }
 
+function GoogleMapsQuotaBanner() {
+  const [quotaHit, setQuotaHit] = useState(false);
+
+  useEffect(() => {
+    const handler = () => setQuotaHit(true);
+    window.addEventListener('gmp-quota-exceeded', handler);
+    return () => window.removeEventListener('gmp-quota-exceeded', handler);
+  }, []);
+
+  if (!quotaHit) return null;
+  return (
+    <div
+      role="alert"
+      className="sticky top-0 z-[120] border-b border-amber-500/40 bg-amber-50 dark:bg-amber-950/90 px-4 py-2 text-xs text-amber-900 dark:text-amber-100"
+    >
+      <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+        <p>
+          <strong>Google Maps free demo quota reached</strong> — switch to a billed key or manage your API setup.{' '}
+          <a
+            href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold underline hover:no-underline"
+          >
+            View quota guidance
+          </a>
+        </p>
+        <button
+          type="button"
+          onClick={() => setQuotaHit(false)}
+          className="shrink-0 font-semibold underline hover:no-underline"
+        >
+          Dismiss
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function AnimatedRoutes() {
   const location = useLocation();
   const hideFooter =
@@ -102,10 +142,12 @@ function AnimatedRoutes() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F6F2] text-[#0D1117] dark:bg-[#0D1117] dark:text-[#F7F6F2] transition-colors duration-200">
+      <GoogleMapsQuotaBanner />
       <Navbar />
       <EmailVerificationBanner />
       <EmailVerificationModal />
       <ProfileErrorBanner />
+      <EventReminderWatcher />
       <div className="flex-1">
         <AnimatePresence mode="wait">
           <motion.div
