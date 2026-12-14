@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Bell, LogOut, Menu, Moon, Search, Shield, Sun, X } from 'lucide-react';
+import { Bell, LogOut, Menu, Moon, Search, Settings, Shield, Sun, X } from 'lucide-react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { NigineLogo } from '../ui/NigineLogo';
 import { Avatar } from '../ui/Avatar';
@@ -159,6 +159,14 @@ export function Navbar() {
                     @{profile.username}
                   </span>
                 </Link>
+                <Link
+                  to="/settings"
+                  aria-label="Profile settings"
+                  title="Profile settings"
+                  className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:text-[#E85D04] hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <Settings className="w-4 h-4" />
+                </Link>
               </div>
             ) : isSignedIn && firebaseUser ? (
               <div className="hidden sm:flex items-center gap-2">
@@ -250,6 +258,13 @@ export function Navbar() {
                     >
                       <Avatar src={profile.avatarUrl} name={profile.fullName} size="xs" />
                       <span>@{profile.username}</span>
+                    </Link>
+                    <Link
+                      to="/settings"
+                      aria-label="Profile settings"
+                      className="p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:text-[#E85D04]"
+                    >
+                      <Settings className="w-5 h-5" />
                     </Link>
                     <Link
                       to="/community/notifications"

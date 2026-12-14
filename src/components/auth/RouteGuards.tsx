@@ -150,7 +150,7 @@ export function PublicOnlyAuthRoute({ children }: { children: React.ReactNode })
 /**
  * Convenience redirect for /profile and /settings -> logged-in user's profile page.
  */
-export function OwnProfileRedirect() {
+export function OwnProfileRedirect({ defaultTab }: { defaultTab?: 'settings' }) {
   const { profile, profileHydrated } = useAuth();
   if (!profileHydrated && !profile) {
     return <AppSkeletonShell />;
@@ -158,5 +158,6 @@ export function OwnProfileRedirect() {
   if (!profile?.username) {
     return <Navigate to="/onboarding" replace />;
   }
-  return <Navigate to={`/u/${profile.username}`} replace />;
+  const suffix = defaultTab === 'settings' ? '?tab=settings' : '';
+  return <Navigate to={`/u/${profile.username}${suffix}`} replace />;
 }

@@ -364,7 +364,7 @@ function AnimatedRoutes() {
                   path="/settings"
                   element={
                     <RequireAuth>
-                      <OwnProfileRedirect />
+                      <OwnProfileRedirect defaultTab="settings" />
                     </RequireAuth>
                   }
                 />

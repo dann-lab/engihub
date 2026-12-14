@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Award,
@@ -13,6 +13,7 @@ import {
   LogOut,
   Mail,
   QrCode,
+  Settings,
   Shield,
   ShieldCheck,
   Star,
@@ -68,11 +69,12 @@ export function ProfilePage() {
   } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [viewedProfile, setViewedProfile] = useState<StudentProfile | null>(null);
   const [posts, setPosts] = useState<CommunityPost[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'posts' | 'media'>('posts');
+  const [tab, setTab] = useState<'posts' | 'media' | 'settings'>('posts');
   const [isFollowing, setIsFollowing] = useState(false);
   const [followsMe, setFollowsMe] = useState(false);
   const [starredIds, setStarredIds] = useState<Set<string>>(new Set());
@@ -200,6 +202,36 @@ export function ProfilePage() {
       })
       .catch(() => {});
   }, [firebaseUser, viewedProfile]);
+
+  useEffect(() => {
+    if (!viewedProfile) return;
+    setEditName(viewedProfile.fullName);
+    setEditBio(viewedProfile.bio || '');
+    setEditWebsite(viewedProfile.website || '');
+    setEditDiscipline(viewedProfile.discipline);
+    setEditLevel(viewedProfile.level);
+  }, [viewedProfile]);
+
+  useEffect(() => {
+    const requestedTab = searchParams.get('tab');
+    if (requestedTab === 'settings' && isOwn) {
+      setTab('settings');
+    } else if (requestedTab === 'media') {
+      setTab('media');
+    } else if (!requestedTab) {
+      setTab('posts');
+    }
+  }, [searchParams, isOwn]);
+
+  const selectTab = (nextTab: 'posts' | 'media' | 'settings') => {
+    setTab(nextTab);
+    if (nextTab === 'posts') {
+      searchParams.delete('tab');
+      setSearchParams(searchParams, { replace: true });
+    } else {
+      setSearchParams({ tab: nextTab }, { replace: true });
+    }
+  };
 
   const openQrModal = async () => {
     if (!viewedProfile) return;
@@ -614,6 +646,17 @@ export function ProfilePage() {
                 </button>
                 <button
                   type="button"
+                  onClick={() => selectTab('settings')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+                    tab === 'settings'
+                      ? 'border-[#E85D04] bg-[#E85D04]/10 text-[#E85D04]'
+                      : 'border-slate-300 dark:border-slate-700 hover:border-[#E85D04]'
+                  }`}
+                >
+                  <Settings className="w-3.5 h-3.5" /> Settings
+                </button>
+                <button
+                  type="button"
                   onClick={async () => {
                     toast('Signed out.', 'info');
                     await logout();
@@ -821,23 +864,249 @@ export function ProfilePage() {
 
       {/* Tabs */}
       <div className="flex border-b border-slate-200 dark:border-slate-800">
-        {(['posts', 'media'] as const).map((t) => (
+        {(['posts', 'media', ...(isOwn ? (['settings'] as const) : [])] as const).map((t) => (
           <button
             key={t}
             type="button"
-            onClick={() => setTab(t)}
+            onClick={() => selectTab(t)}
             className={`flex-1 py-3 text-xs font-display font-bold uppercase tracking-wider border-b-2 transition-colors ${
               tab === t
                 ? 'border-[#E85D04] text-slate-950 dark:text-white'
-                : 'border-transparent text-slate-500'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
             }`}
           >
-            {t}
+            {t === 'settings' ? 'Profile Settings' : t}
           </button>
         ))}
       </div>
 
-      {displayPosts.length === 0 ? (
+      {tab === 'settings' && isOwn ? (
+        <div className="p-4 sm:p-6 space-y-6">
+          {/* Section 1: Edit Profile Details */}
+          <form
+            onSubmit={handleSaveEdit}
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 space-y-4"
+          >
+            <div>
+              <h2 className="font-display font-bold text-base text-slate-950 dark:text-white inline-flex items-center gap-2">
+                <Settings className="w-4 h-4 text-[#E85D04]" /> Profile Settings
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Update your public engineering profile details shown across posts and peer discovery.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-xs font-semibold sm:col-span-2">
+                Full Name
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-sm"
+                />
+              </label>
+
+              <label className="block text-xs font-semibold">
+                Discipline
+                <select
+                  value={editDiscipline}
+                  onChange={(e) => setEditDiscipline(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1117] px-2.5 py-2 text-xs"
+                >
+                  {ENGINEERING_DISCIPLINES.map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block text-xs font-semibold">
+                Academic Level
+                <select
+                  value={editLevel}
+                  onChange={(e) => setEditLevel(e.target.value as EngineeringLevel)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1117] px-2.5 py-2 text-xs"
+                >
+                  {LEVELS.map((l) => (
+                    <option key={l} value={l}>{l}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block text-xs font-semibold sm:col-span-2">
+                Bio
+                <textarea
+                  rows={3}
+                  maxLength={240}
+                  value={editBio}
+                  onChange={(e) => setEditBio(e.target.value)}
+                  placeholder="Share your engineering focus, lab projects, or campus club..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-sm"
+                />
+              </label>
+
+              <label className="block text-xs font-semibold sm:col-span-2">
+                Portfolio / GitHub URL
+                <input
+                  type="text"
+                  value={editWebsite}
+                  onChange={(e) => setEditWebsite(e.target.value)}
+                  placeholder="https://github.com/..."
+                  className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-2 text-sm"
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                className="rounded-lg bg-[#E85D04] px-4 py-2 text-xs font-semibold text-white hover:bg-[#d15203]"
+              >
+                Save Profile Settings
+              </button>
+            </div>
+          </form>
+
+          {/* Section 2: Verification & Badges */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-5 space-y-3">
+            <h3 className="font-display font-bold text-sm text-slate-950 dark:text-white">
+              Verification &amp; Account Security
+            </h3>
+
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 text-xs">
+              <div>
+                <p className="font-semibold text-slate-900 dark:text-white">Email Verification</p>
+                <p className="text-[11px] text-slate-500">
+                  {isEmailVerified
+                    ? 'Verified — posting, messaging, and invites enabled.'
+                    : 'Unverified — verify to unlock posting, messaging, and invites.'}
+                </p>
+              </div>
+              {isEmailVerified ? (
+                <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                  Verified
+                </span>
+              ) : (
+                <Link
+                  to="/verify-email"
+                  className="rounded-md bg-[#E85D04] px-3 py-1.5 text-[11px] font-semibold text-white shrink-0"
+                >
+                  Verify Email
+                </Link>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 text-xs">
+              <div>
+                <p className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1">
+                  <BadgeCheck className="w-3.5 h-3.5 text-emerald-500" /> Green Verified Badge
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {viewedProfile.verifiedStudent
+                    ? 'Active on your profile and posts.'
+                    : userPrivate?.verificationStatus === 'pending'
+                      ? 'Submitted — waiting for admin approval.'
+                      : 'Verify your .edu.ng email or campus ID card.'}
+                </p>
+              </div>
+              {viewedProfile.verifiedStudent ? (
+                <span className="font-mono text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                  Active
+                </span>
+              ) : isAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => void handleAdminSelfVerify()}
+                  className="rounded-md bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white shrink-0"
+                >
+                  Activate
+                </button>
+              ) : userPrivate?.verificationStatus === 'pending' ? (
+                <span className="font-mono text-[11px] font-semibold text-amber-600 dark:text-amber-400 shrink-0">
+                  Pending
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setVerifyBadgeOpen(true)}
+                  className="rounded-md bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white shrink-0"
+                >
+                  Apply
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Section 3: Profile Deletion (Admin Approval Required) */}
+          <div className="rounded-2xl border border-rose-500/30 bg-rose-500/5 p-5 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display font-bold text-sm text-rose-700 dark:text-rose-300 inline-flex items-center gap-1.5">
+                  <Trash2 className="w-4 h-4" /> Delete Profile
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                  Request permanent deletion of your profile (<strong className="font-mono">@{viewedProfile.username}</strong>), private settings, and verification record. An Administrator must approve your request before your profile is removed.
+                </p>
+              </div>
+            </div>
+
+            {isViewedSuperAdmin ? (
+              <p className="text-xs font-mono text-slate-500">
+                Primary Super Admin profile is protected and cannot be deleted.
+              </p>
+            ) : deletionRequest?.status === 'pending' ? (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-amber-700 dark:text-amber-300 inline-flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" /> Request submitted — awaiting administrator approval
+                  </p>
+                  {deletionRequest.reason && (
+                    <p className="text-slate-600 dark:text-slate-300">
+                      Reason: {deletionRequest.reason}
+                    </p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={deleteBusy}
+                  onClick={() => void handleCancelDeletionRequest()}
+                  className="rounded-lg border border-amber-500/50 px-3 py-1.5 font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 disabled:opacity-50 shrink-0"
+                >
+                  {deleteBusy ? 'Cancelling...' : 'Cancel Request'}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {deletionRequest?.status === 'rejected' && (
+                  <div className="rounded-lg border border-rose-500/30 bg-white/60 dark:bg-[#0D1117]/60 p-3 text-xs space-y-0.5">
+                    <p className="font-semibold text-rose-600 dark:text-rose-400">
+                      Previous request declined by an administrator.
+                    </p>
+                    {deletionRequest.adminNote && (
+                      <p className="text-slate-600 dark:text-slate-300">
+                        Admin note: {deletionRequest.adminNote}
+                      </p>
+                    )}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteReason('');
+                    setDeleteConfirmChecked(false);
+                    setDeleteModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Request Profile Deletion
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : displayPosts.length === 0 ? (
         <div className="p-10 text-center text-sm text-slate-500">
           No {tab} shared yet.
         </div>
@@ -968,7 +1237,7 @@ export function ProfilePage() {
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveEdit}
-            className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-6 space-y-4"
+            className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#151B23] p-6 space-y-4"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-display font-bold text-lg text-slate-950 dark:text-white">

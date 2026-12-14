@@ -9,6 +9,7 @@ import {
   Mail,
   QrCode,
   Search,
+  Settings,
   User,
 } from 'lucide-react';
 import { collection, deleteDoc, doc, getDocs, increment, limit, onSnapshot, query, setDoc, updateDoc, where } from 'firebase/firestore';
@@ -148,7 +149,12 @@ export function CommunityShell({ children, onSearchSubmit, onTagSelect }: Commun
     { label: 'Notifications', to: '/community/notifications', icon: Bell },
     { label: 'Bookmarks', to: '/community/bookmarks', icon: Bookmark },
     { label: 'QR Invites', to: '/community/invites', icon: QrCode },
-    ...(profile ? [{ label: 'Profile', to: `/u/${profile.username}`, icon: User }] : []),
+    ...(profile
+      ? [
+          { label: 'Profile', to: `/u/${profile.username}`, icon: User },
+          { label: 'Profile Settings', to: '/settings', icon: Settings },
+        ]
+      : []),
   ];
 
   return (
